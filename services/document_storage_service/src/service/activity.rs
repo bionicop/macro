@@ -20,6 +20,7 @@ use macro_event_broker::MacroEvent as _;
 use messages::outbound::broker::MessageMacroEvent;
 use projects_hex::domain::events::ProjectMacroEvent;
 use properties::domain::events::PropertyMacroEvent;
+use time_tracking::domain::events::TimeEntryMacroEvent;
 
 #[allow(clippy::enum_variant_names)]
 mod source {
@@ -40,6 +41,7 @@ mod source {
             FormMacroEvent,
             AgentSessionLifecycleMacroEvent,
             CampaignMacroEvent,
+            TimeEntryMacroEvent,
     );
 }
 pub(crate) use source::ActivitySourceEvent;
@@ -85,6 +87,7 @@ pub(crate) async fn ingest(
             ActivitySourceEvent::FormMacroEvent(event) => arm(event.event()),
             ActivitySourceEvent::AgentSessionLifecycleMacroEvent(event) => arm(event.event()),
             ActivitySourceEvent::CampaignMacroEvent(event) => arm(event.event()),
+            ActivitySourceEvent::TimeEntryMacroEvent(event) => arm(event.event()),
         }
     })
     .await
