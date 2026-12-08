@@ -1,13 +1,12 @@
 //! Driven contracts: persistence and the CRM contact directory.
 
 use super::models::{
-    CampaignError,
-    Campaign, CampaignBlueprint, CampaignSettings, DailyCounts, DailyRange, CampaignSharing, CampaignStats,
-    CampaignStatus, ContactAddress, Delivered, DeliveryError, DueRecipient, EncryptedSecret,
-    Enrollment, IdentityCredentials, Mailbox, OutboundEmail, Recipient, RecipientUpdate,
-    ReplyDraft, ReplyDraftOutcome, ReplyDraftRequest, ReplyDraftStatus, ReplyDraftText,
-    ReplyDraftUpdate, Reservation, Reserved, Secret, SendRecord, Sender, SenderUsage, SendersOutcome, Step,
-    StepInput, StepsOutcome, StoredIdentity,
+    Campaign, CampaignBlueprint, CampaignError, CampaignSettings, CampaignSharing, CampaignStats,
+    CampaignStatus, ContactAddress, DailyCounts, DailyRange, Delivered, DeliveryError,
+    DueRecipient, EncryptedSecret, Enrollment, IdentityCredentials, Mailbox, OutboundEmail,
+    Recipient, RecipientUpdate, ReplyDraft, ReplyDraftOutcome, ReplyDraftRequest, ReplyDraftStatus,
+    ReplyDraftText, ReplyDraftUpdate, Reservation, Reserved, Secret, SendRecord, Sender,
+    SenderUsage, SendersOutcome, Step, StepInput, StepsOutcome, StoredIdentity,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use databases::domain::models::RowId;
@@ -219,7 +218,10 @@ pub trait SenderRepo: CampaignRepo {
     /// Mark the send bounced, stop its recipient and suppress the address for
     /// the campaign's team; false when the send does not exist or was
     /// already marked.
-    fn record_bounce(&self, send_id: Uuid) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    fn record_bounce(
+        &self,
+        send_id: Uuid,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
     /// Count an open of a sent email, when its campaign tracks opens.
     fn record_open(&self, send_id: Uuid) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }

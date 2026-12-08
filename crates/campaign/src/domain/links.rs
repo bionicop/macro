@@ -62,7 +62,8 @@ impl SignedLinks {
 
     fn mac(&self, action: LinkAction, send_id: Uuid) -> Hmac<Sha256> {
         // Keys of any length are valid for HMAC.
-        let mut mac = Hmac::<Sha256>::new_from_slice(&self.key).expect("HMAC accepts any key length");
+        let mut mac =
+            Hmac::<Sha256>::new_from_slice(&self.key).expect("HMAC accepts any key length");
         mac.update(action.as_str().as_bytes());
         mac.update(b":");
         mac.update(send_id.as_bytes());
@@ -91,7 +92,11 @@ impl SignedLinks {
         let Ok(tag) = URL_SAFE_NO_PAD.decode(token.trim_end_matches(".gif")) else {
             return false;
         };
-        tag.len() == TAG_LEN && self.mac(action, send_id).verify_truncated_left(&tag).is_ok()
+        tag.len() == TAG_LEN
+            && self
+                .mac(action, send_id)
+                .verify_truncated_left(&tag)
+                .is_ok()
     }
 }
 

@@ -52,6 +52,10 @@ pub const MCP_OAUTH_KMS_ALIAS: &str = "alias/macro-local-mcp-oauth";
 /// keys with.
 pub const MICROSOFT_TOKEN_KMS_ALIAS: &str = "alias/macro-local-microsoft-token";
 
+/// Key the campaign service encrypts sending identities' SMTP passwords and
+/// SendGrid keys with.
+pub const CAMPAIGN_IDENTITY_KMS_ALIAS: &str = "alias/macro-local-campaign-identity";
+
 /// The WhatsApp session service's key for per-account data keys. The service
 /// computes this name from `ENVIRONMENT` (`SessionKmsKey` in its `config.rs`).
 pub const WHATSAPP_SESSION_KMS_ALIAS: &str = "alias/whatsapp-session-service-local";

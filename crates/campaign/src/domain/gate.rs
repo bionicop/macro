@@ -30,7 +30,11 @@ pub fn check(to_email: &str, subject: &str, body_text: &str) -> Result<(), Vec<S
         leftover.truncate(3);
         reasons.push(format!("unrendered merge tags: {}", leftover.join(", ")));
     }
-    if reasons.is_empty() { Ok(()) } else { Err(reasons) }
+    if reasons.is_empty() {
+        Ok(())
+    } else {
+        Err(reasons)
+    }
 }
 
 /// Style advice a human sender may ignore: spam-filter and AI-tell phrases, a long
@@ -39,11 +43,15 @@ pub fn lint(subject: &str, body_text: &str) -> Vec<String> {
     let mut advice = Vec::new();
     let subject = subject.trim();
     if subject.chars().count() > MAX_SUBJECT_CHARS {
-        advice.push(format!("subject is longer than {MAX_SUBJECT_CHARS} characters"));
+        advice.push(format!(
+            "subject is longer than {MAX_SUBJECT_CHARS} characters"
+        ));
     }
     let words = body_text.split_whitespace().count();
     if words > MAX_BODY_WORDS {
-        advice.push(format!("body has {words} words, more than {MAX_BODY_WORDS}"));
+        advice.push(format!(
+            "body has {words} words, more than {MAX_BODY_WORDS}"
+        ));
     }
     let lowered = format!("{subject} {body_text}").to_lowercase();
     let hits: Vec<&str> = BANNED_PHRASES
@@ -53,12 +61,17 @@ pub fn lint(subject: &str, body_text: &str) -> Vec<String> {
         .take(3)
         .collect();
     if !hits.is_empty() {
-        advice.push(format!("phrases that trip spam filters: {}", hits.join(", ")));
+        advice.push(format!(
+            "phrases that trip spam filters: {}",
+            hits.join(", ")
+        ));
     }
     let links = body_text
         .split_whitespace()
         .filter(|word| {
-            let word = word.trim_start_matches(['(', '<', '[', '"', '\'']).to_ascii_lowercase();
+            let word = word
+                .trim_start_matches(['(', '<', '[', '"', '\''])
+                .to_ascii_lowercase();
             word.starts_with("http://") || word.starts_with("https://")
         })
         .count();
@@ -160,14 +173,15 @@ fn merge_tags(text: &str) -> Vec<String> {
             text[start + len..].starts_with("}}")
         } else {
             // A single-brace tag is `{name}` not followed by another `}`.
-            text[start + len + 1..].chars().next() != Some('}')
+            !text[start + len + 1..].starts_with('}')
         };
         let name = inner.trim();
-        if closes
-            && !name.is_empty()
-            && name.chars().all(|c| c.is_alphanumeric() || c == '_')
-        {
-            found.push(if double { format!("{{{{{name}}}}}") } else { format!("{{{name}}}") });
+        if closes && !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            found.push(if double {
+                format!("{{{{{name}}}}}")
+            } else {
+                format!("{{{name}}}")
+            });
             i = start + len + if double { 2 } else { 1 };
         } else {
             i += 1;
@@ -187,11 +201,26 @@ mod test {
 
     #[test]
     fn bad_addresses_are_refused() {
-        for (local, host) in [("", "example.com"), ("ada", ""), ("ada", "example"), ("a da", "example.com"), ("ada", "exa mple.com"), ("ada", "-x.com"), ("ada", "example.c"), ("ada", "example..com"), ("ada@", "example.com")] {
+        for (local, host) in [
+            ("", "example.com"),
+            ("ada", ""),
+            ("ada", "example"),
+            ("a da", "example.com"),
+            ("ada", "exa mple.com"),
+            ("ada", "-x.com"),
+            ("ada", "example.c"),
+            ("ada", "example..com"),
+            ("ada@", "example.com"),
+        ] {
             let bad = format!("{local}@{host}");
             assert!(!valid_address(&bad), "{bad:?} should be invalid");
         }
-        for (local, host) in [("ada", "example.com"), ("ada.l+news", "mail.example.co.uk"), ("o'brien", "example.ie"), (" ada", "example.com ")] {
+        for (local, host) in [
+            ("ada", "example.com"),
+            ("ada.l+news", "mail.example.co.uk"),
+            ("o'brien", "example.ie"),
+            (" ada", "example.com "),
+        ] {
             let good = format!("{local}@{host}");
             assert!(valid_address(&good), "{good:?} should be valid");
         }
@@ -208,12 +237,18 @@ mod test {
 
     #[test]
     fn leftover_merge_tags_are_found() {
-        assert_eq!(merge_tags("Hi {{first_name}}, {company} and {{ Title }}"), vec!["{{first_name}}", "{company}", "{{Title}}"]);
+        assert_eq!(
+            merge_tags("Hi {{first_name}}, {company} and {{ Title }}"),
+            vec!["{{first_name}}", "{company}", "{{Title}}"]
+        );
         // Words with spaces, plain braces, an unclosed one and CSS-like text are not tags.
         assert!(merge_tags("Hi {{first name}} { a b } {{oops").is_empty());
         assert!(merge_tags("{}").is_empty());
         let reasons = check("ada@example.com", "Hi {name}", "Dear {{First}}").unwrap_err();
-        assert_eq!(reasons, vec!["unrendered merge tags: {name}, {{First}}".to_string()]);
+        assert_eq!(
+            reasons,
+            vec!["unrendered merge tags: {name}, {{First}}".to_string()]
+        );
     }
 
     #[test]

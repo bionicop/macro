@@ -1,11 +1,11 @@
 //! Thin HTTP adapters, shaped exactly like CRM pipeline routes.
 
-use crate::domain::models::{
-    AccessibleCampaign, CampaignError, DeliveryError, CampaignSettings, CampaignSharing, CampaignStats,
-    CreateCampaign, DailyRange, DailyStats, LaunchCampaign, LaunchOutcome, Recipients, ReplyDraft, ReplyDraftStatus, ReplyDraftUpdate, Sender, Step,
-    StepInput,
-};
 use crate::domain::export;
+use crate::domain::models::{
+    AccessibleCampaign, CampaignError, CampaignSettings, CampaignSharing, CampaignStats,
+    CreateCampaign, DailyRange, DailyStats, DeliveryError, LaunchCampaign, LaunchOutcome,
+    Recipients, ReplyDraft, ReplyDraftStatus, ReplyDraftUpdate, Sender, Step, StepInput,
+};
 use crate::domain::service::CampaignService;
 use axum::{
     Json, Router,
@@ -108,7 +108,10 @@ where
         .route("/{id}/pause", post(pause::<P, E, A>))
         .route("/{id}/recipients", get(recipients::<P, E, A>))
         .route("/{id}/recipients/export", get(export_recipients::<P, E, A>))
-        .route("/{id}/recipients/remove", post(remove_recipients::<P, E, A>))
+        .route(
+            "/{id}/recipients/remove",
+            post(remove_recipients::<P, E, A>),
+        )
         .route("/{id}/stats", get(stats::<P, E, A>))
         .route("/{id}/reply-drafts", get(reply_drafts::<P, E, A>))
         .route(
@@ -595,7 +598,10 @@ pub async fn export_recipients<
     Ok((
         [
             (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
-            (header::CONTENT_DISPOSITION, "attachment; filename=\"campaign-recipients.csv\""),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"campaign-recipients.csv\"",
+            ),
             (header::CACHE_CONTROL, "no-store"),
         ],
         export::recipients_csv(&recipients),
@@ -690,7 +696,11 @@ pub struct ReplyDraftsQuery {
 /// never sent automatically.
 #[utoipa::path(get, path = "/campaigns/{id}/reply-drafts", operation_id = "list_campaign_reply_drafts",
     params(("id" = Uuid, Path), ReplyDraftsQuery), responses((status = 200, body = Vec<ReplyDraft>)))]
-pub async fn reply_drafts<P: CampaignService, E: EntityAccessService, A: MacroAuthorizationService>(
+pub async fn reply_drafts<
+    P: CampaignService,
+    E: EntityAccessService,
+    A: MacroAuthorizationService,
+>(
     auth: MacroAuthorizationExtractor<A, UserOrInternal>,
     State(state): State<CampaignRouterState<P, E, A>>,
     Path(id): Path<Uuid>,
@@ -737,7 +747,11 @@ pub async fn update_reply_draft<
 /// Sent, opened, replied and bounced per day for one campaign.
 #[utoipa::path(get, path = "/campaigns/{id}/stats/daily", operation_id = "get_campaign_daily_stats",
     params(("id" = Uuid, Path), DailyStatsQuery), responses((status = 200, body = DailyStats)))]
-pub async fn daily_stats<P: CampaignService, E: EntityAccessService, A: MacroAuthorizationService>(
+pub async fn daily_stats<
+    P: CampaignService,
+    E: EntityAccessService,
+    A: MacroAuthorizationService,
+>(
     auth: MacroAuthorizationExtractor<A, UserOrInternal>,
     State(state): State<CampaignRouterState<P, E, A>>,
     Path(id): Path<Uuid>,
@@ -785,7 +799,9 @@ impl IntoResponse for CampaignError {
             Self::Invalid(text) => message(StatusCode::BAD_REQUEST, text.into()),
             Self::UnknownField(field) => message(
                 StatusCode::BAD_REQUEST,
-                format!("No column is named \"{field}\"; add one or give a fallback like {{{{{field}|there}}}}"),
+                format!(
+                    "No column is named \"{field}\"; add one or give a fallback like {{{{{field}|there}}}}"
+                ),
             ),
             Self::Conflict(text) => message(StatusCode::CONFLICT, text.into()),
             Self::NotFound => StatusCode::NOT_FOUND.into_response(),
@@ -812,9 +828,7 @@ impl IntoResponse for CampaignError {
                     DatabaseError::Unauthorized => StatusCode::FORBIDDEN,
                     DatabaseError::InvalidSchemaOperation(_)
                     | DatabaseError::InvalidSharing(_)
-                    | DatabaseError::InvalidAppearance(_) => {
-                        StatusCode::BAD_REQUEST
-                    }
+                    | DatabaseError::InvalidAppearance(_) => StatusCode::BAD_REQUEST,
                     DatabaseError::RowInUse
                     | DatabaseError::OptionInUse
                     | DatabaseError::VersionConflict => StatusCode::CONFLICT,
@@ -828,7 +842,9 @@ impl IntoResponse for CampaignError {
             Self::Delivery(error) => {
                 let status = match error {
                     DeliveryError::Rejected(_) => StatusCode::BAD_REQUEST,
-                    DeliveryError::Transient(_) | DeliveryError::Uncertain(_) => StatusCode::BAD_GATEWAY,
+                    DeliveryError::Transient(_) | DeliveryError::Uncertain(_) => {
+                        StatusCode::BAD_GATEWAY
+                    }
                 };
                 message(status, error.to_string())
             }

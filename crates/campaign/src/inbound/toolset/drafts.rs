@@ -1,7 +1,9 @@
 //! Tools for reply drafts: ListReplyDrafts, UpdateReplyDraft. Neither sends.
 
 use super::{CampaignToolContext, campaign_error, campaign_receipt};
-use crate::domain::models::{CampaignError, ReplyDraft, ReplyDraftAction, ReplyDraftStatus, ReplyDraftUpdate};
+use crate::domain::models::{
+    CampaignError, ReplyDraft, ReplyDraftAction, ReplyDraftStatus, ReplyDraftUpdate,
+};
 use crate::domain::service::CampaignService;
 use ai_toolset::{
     AsyncTool, RequestContext, ServiceContext, ToolAnnotated, ToolAnnotations, ToolCallError,
@@ -152,7 +154,8 @@ impl<S: CampaignService, E: EntityAccessService> AsyncTool<CampaignToolContext<S
                         Some(_) => {
                             return Err(ToolCallError {
                                 description: "status can only be \"dismissed\"".to_string(),
-                                internal_error: CampaignError::Invalid("Unknown draft action").into(),
+                                internal_error: CampaignError::Invalid("Unknown draft action")
+                                    .into(),
                             });
                         }
                     },

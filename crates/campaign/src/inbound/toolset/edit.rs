@@ -348,8 +348,7 @@ pub struct RemoveCampaignRecipients {
 }
 
 impl ToolAnnotated for RemoveCampaignRecipients {
-    const ANNOTATIONS: ToolAnnotations =
-        ToolAnnotations::destructive("Remove campaign recipients");
+    const ANNOTATIONS: ToolAnnotations = ToolAnnotations::destructive("Remove campaign recipients");
 }
 
 #[async_trait]

@@ -83,10 +83,9 @@ fn lifecycle_changes_map_to_common_actions_and_launch_to_sent() {
 fn an_agent_acting_for_a_user_is_attributed_to_both() {
     let on_behalf_of = user("macro|ada@example.com");
     let bot = bot_id::BotId::new_from_uuid(Uuid::from_u128(0xb0));
-    let event = envelope(CampaignTopicEvent::Launched(changed(Some(EventAttribution::acting(
-        on_behalf_of.clone(),
-        Some(bot),
-    )))));
+    let event = envelope(CampaignTopicEvent::Launched(changed(Some(
+        EventAttribution::acting(on_behalf_of.clone(), Some(bot)),
+    ))));
     let activity = insert(&event);
     assert_eq!(activity.subject_id, on_behalf_of.to_string());
     assert_eq!(activity.action, Action::Sent);
@@ -106,7 +105,10 @@ fn internal_changes_belong_on_nobodys_feed() {
         CampaignTopicEvent::Launched(changed(None)),
     ] {
         let envelope = envelope(event);
-        assert!(matches!(envelope.event.ingest(envelope.event_id), Ingest::Ignore));
+        assert!(matches!(
+            envelope.event.ingest(envelope.event_id),
+            Ingest::Ignore
+        ));
     }
 }
 
@@ -117,6 +119,9 @@ fn events_round_trip_through_their_wire_form() {
     )))));
     let json = serde_json::to_value(&event).unwrap();
     assert_eq!(json["event_type"], "campaign.launched");
-    assert_eq!(serde_json::from_value::<CampaignTopicEvent>(json).unwrap(), event);
+    assert_eq!(
+        serde_json::from_value::<CampaignTopicEvent>(json).unwrap(),
+        event
+    );
     assert_eq!(event.campaign_id(), CAMPAIGN);
 }

@@ -6,11 +6,13 @@ use super::gate;
 use super::identities::IdentityServiceImpl;
 use super::links::{LinkAction, SignedLinks};
 use super::models::{
-    Campaign, CampaignError, CampaignStatus, DeliveryError, DueRecipient, FirstSend, Mailbox,
-    MAX_SEND_ATTEMPTS, OutboundEmail, RecipientUpdate, Reservation, SendRecord, SendStatus,
-    ReplyDraftRequest, ReplyDraftText, SenderMailbox, SenderUsage, Step,
+    Campaign, CampaignError, CampaignStatus, DeliveryError, DueRecipient, FirstSend,
+    MAX_SEND_ATTEMPTS, Mailbox, OutboundEmail, RecipientUpdate, ReplyDraftRequest, ReplyDraftText,
+    Reservation, SendRecord, SendStatus, SenderMailbox, SenderUsage, Step,
 };
-use super::ports::{ContactDirectory, IdentityRepo, Outbox, ReplyDrafter, SecretCipher, SenderRepo};
+use super::ports::{
+    ContactDirectory, IdentityRepo, Outbox, ReplyDrafter, SecretCipher, SenderRepo,
+};
 use super::schedule::{SendWindow, parse_zone};
 use super::service::{CampaignServiceImpl, storage};
 use super::template::{self, MergeFields};
@@ -91,7 +93,8 @@ enum Pick {
 }
 
 fn pick(usage: &[SenderUsage], first: Option<&FirstSend>) -> Pick {
-    let usable = |usage: &SenderUsage| usage.owner.is_some() && usage.sent_today < usage.sender.daily_cap;
+    let usable =
+        |usage: &SenderUsage| usage.owner.is_some() && usage.sent_today < usage.sender.daily_cap;
     if let Some(mailbox) = first.and_then(|first| first.mailbox)
         && let Some(index) = usage
             .iter()
@@ -109,7 +112,9 @@ fn pick(usage: &[SenderUsage], first: Option<&FirstSend>) -> Pick {
         .enumerate()
         .filter(|(_, usage)| usable(usage))
         .min_by(|(_, a), (_, b)| {
-            let load = |usage: &SenderUsage| f64::from(usage.sent_today) / f64::from(usage.sender.daily_cap);
+            let load = |usage: &SenderUsage| {
+                f64::from(usage.sent_today) / f64::from(usage.sender.daily_cap)
+            };
             load(a).total_cmp(&load(b))
         })
         .map_or(Pick::Full, |(index, _)| Pick::Fresh(index))
@@ -145,7 +150,10 @@ fn cell_text(value: &PropertyValue, column: &ColumnDetail) -> Option<String> {
 /// `Re: ` once.
 fn reply_subject(subject: &str) -> String {
     let subject = subject.trim();
-    if subject.get(..3).is_some_and(|prefix| prefix.eq_ignore_ascii_case("re:")) {
+    if subject
+        .get(..3)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("re:"))
+    {
         subject.to_string()
     } else {
         format!("Re: {subject}")
@@ -159,7 +167,9 @@ fn backoff(attempts: u16) -> Duration {
 
 /// The domain of an address, for Message-IDs.
 fn domain(address: &str) -> &str {
-    address.rsplit_once('@').map_or("localhost", |(_, domain)| domain)
+    address
+        .rsplit_once('@')
+        .map_or("localhost", |(_, domain)| domain)
 }
 
 /// One campaign's working set for a pass.
@@ -223,7 +233,10 @@ where
         for (id, text) in write_drafts(drafter.as_ref(), pending).await {
             match text {
                 Some(text) => {
-                    self.repo().fill_reply_draft(id, &text).await.map_err(storage)?;
+                    self.repo()
+                        .fill_reply_draft(id, &text)
+                        .await
+                        .map_err(storage)?;
                 }
                 None => self.repo().defer_reply_draft(id).await.map_err(storage)?,
             }
@@ -250,17 +263,8 @@ where
         if let Err(error) = self.draft_replies().await {
             tracing::warn!(error = ?error, "reply drafting pass failed");
         }
-        let ids = self
-            .repo()
-            .active_campaigns()
-            .await
-            .map_err(storage)?;
-        for campaign in self
-            .repo()
-            .get_many(&ids)
-            .await
-            .map_err(storage)?
-        {
+        let ids = self.repo().active_campaigns().await.map_err(storage)?;
+        for campaign in self.repo().get_many(&ids).await.map_err(storage)? {
             let first_delay = self
                 .repo()
                 .steps(campaign.id)
@@ -292,7 +296,10 @@ where
         let leased = due.len();
         let mut by_campaign: HashMap<Uuid, Vec<DueRecipient>> = HashMap::new();
         for recipient in due {
-            by_campaign.entry(recipient.campaign_id).or_default().push(recipient);
+            by_campaign
+                .entry(recipient.campaign_id)
+                .or_default()
+                .push(recipient);
         }
         for (id, recipients) in by_campaign {
             // A failed campaign leaves its leases to expire and come due again.
@@ -317,7 +324,10 @@ where
         }
         let steps = self.repo().steps(id).await.map_err(storage)?;
         let table = self.campaigns.recipient_table(&campaign).await?;
-        let rows: Vec<RowId> = recipients.iter().map(|recipient| recipient.row_id).collect();
+        let rows: Vec<RowId> = recipients
+            .iter()
+            .map(|recipient| recipient.row_id)
+            .collect();
         let cells = self
             .campaigns
             .databases
@@ -352,7 +362,11 @@ where
     }
 
     /// The delivery mailbox of a rotation slot, resolved once per pass.
-    async fn mailbox(&self, batch: &mut Batch<'_>, index: usize) -> Result<Option<Mailbox>, CampaignError> {
+    async fn mailbox(
+        &self,
+        batch: &mut Batch<'_>,
+        index: usize,
+    ) -> Result<Option<Mailbox>, CampaignError> {
         let usage = &batch.usage[index];
         let key = usage.sender.mailbox;
         if let Some(mailbox) = batch.mailboxes.get(&key) {
@@ -380,8 +394,18 @@ where
     }
 
     /// The recipient's next state after `step` went out at `now`.
-    fn advance(&self, batch: &Batch<'_>, recipient: &DueRecipient, step: &Step, now: DateTime<Utc>) -> RecipientUpdate {
-        match batch.steps.iter().find(|next| next.position > step.position) {
+    fn advance(
+        &self,
+        batch: &Batch<'_>,
+        recipient: &DueRecipient,
+        step: &Step,
+        now: DateTime<Utc>,
+    ) -> RecipientUpdate {
+        match batch
+            .steps
+            .iter()
+            .find(|next| next.position > step.position)
+        {
             Some(next) => {
                 let window = match recipient.time_zone.as_deref().and_then(parse_zone) {
                     Some(zone) => batch.window.in_zone(zone),
@@ -406,7 +430,13 @@ where
         update: RecipientUpdate,
     ) -> Result<(), CampaignError> {
         self.repo()
-            .finalize(send, recipient.campaign_id, recipient.row_id, recipient.position, update)
+            .finalize(
+                send,
+                recipient.campaign_id,
+                recipient.row_id,
+                recipient.position,
+                update,
+            )
             .await
             .map_err(storage)
     }
@@ -429,13 +459,19 @@ where
             }
         }
         // Built-ins win over columns of the same name.
-        fields.merge(MergeFields::for_recipient(&recipient.email, recipient.name.as_deref()));
+        fields.merge(MergeFields::for_recipient(
+            &recipient.email,
+            recipient.name.as_deref(),
+        ));
         let unsubscribe = self
             .links
             .as_ref()
             .map(|links| links.url(LinkAction::Unsubscribe, send_id));
         fields.insert("unsubscribe link", unsubscribe.clone().unwrap_or_default());
-        let first_subject = recipient.first.as_ref().and_then(|first| first.subject.clone());
+        let first_subject = recipient
+            .first
+            .as_ref()
+            .and_then(|first| first.subject.clone());
         let subject = if step.subject.trim().is_empty() {
             match first_subject {
                 Some(subject) => reply_subject(&subject),
@@ -531,7 +567,8 @@ where
             )),
             Mailbox::Inbox { .. } => None,
         };
-        let (subject, body_html, body_text, unsubscribe_url) = self.render(batch, recipient, &step, send_id)?;
+        let (subject, body_html, body_text, unsubscribe_url) =
+            self.render(batch, recipient, &step, send_id)?;
         let reserved = self
             .repo()
             .reserve(&Reservation {
@@ -553,12 +590,20 @@ where
             match reserved.status {
                 SendStatus::Sent | SendStatus::Uncertain => {
                     return self
-                        .finalize(recipient, Some((reserved.id, SendRecord::Unchanged)), advance)
+                        .finalize(
+                            recipient,
+                            Some((reserved.id, SendRecord::Unchanged)),
+                            advance,
+                        )
                         .await;
                 }
                 SendStatus::Failed => {
                     return self
-                        .finalize(recipient, Some((reserved.id, SendRecord::Unchanged)), RecipientUpdate::Fail)
+                        .finalize(
+                            recipient,
+                            Some((reserved.id, SendRecord::Unchanged)),
+                            RecipientUpdate::Fail,
+                        )
                         .await;
                 }
                 SendStatus::Reserved => {
@@ -570,8 +615,12 @@ where
                             if link_id == *picked
                     );
                     if !replay {
-                        let record = SendRecord::Uncertain("Interrupted before the provider answered".into());
-                        return self.finalize(recipient, Some((reserved.id, record)), advance).await;
+                        let record = SendRecord::Uncertain(
+                            "Interrupted before the provider answered".into(),
+                        );
+                        return self
+                            .finalize(recipient, Some((reserved.id, record)), advance)
+                            .await;
                     }
                     (reserved.id, mailbox, reserved.rfc_message_id)
                 }
@@ -584,8 +633,11 @@ where
         };
         if let Err(reasons) = gate::check(&recipient.email, &subject, &body_text) {
             // A mistake no sender wants: settle this recipient as failed, with why.
-            let record = SendRecord::Failed(format!("Blocked before sending: {}", reasons.join("; ")));
-            return self.finalize(recipient, Some((send_id, record)), RecipientUpdate::Fail).await;
+            let record =
+                SendRecord::Failed(format!("Blocked before sending: {}", reasons.join("; ")));
+            return self
+                .finalize(recipient, Some((send_id, record)), RecipientUpdate::Fail)
+                .await;
         }
         for advice in gate::lint(&subject, &body_text) {
             tracing::warn!(campaign_id = %recipient.campaign_id, advice, "campaign email style");
@@ -615,12 +667,16 @@ where
                     advance,
                 )
             }
-            Err(DeliveryError::Rejected(error)) => (SendRecord::Failed(error), RecipientUpdate::Fail),
+            Err(DeliveryError::Rejected(error)) => {
+                (SendRecord::Failed(error), RecipientUpdate::Fail)
+            }
             Err(DeliveryError::Uncertain(error)) => {
                 batch.usage[index].sent_today += 1;
                 (SendRecord::Uncertain(error), advance)
             }
-            Err(DeliveryError::Transient(error)) if recipient.send_attempts + 1 >= MAX_SEND_ATTEMPTS => {
+            Err(DeliveryError::Transient(error))
+                if recipient.send_attempts + 1 >= MAX_SEND_ATTEMPTS =>
+            {
                 (SendRecord::Failed(error), RecipientUpdate::Fail)
             }
             Err(DeliveryError::Transient(error)) => {
@@ -639,7 +695,8 @@ where
                 )
             }
         };
-        self.finalize(recipient, Some((send_id, record)), update).await
+        self.finalize(recipient, Some((send_id, record)), update)
+            .await
     }
 }
 
@@ -661,7 +718,10 @@ mod test {
                 match request.inbound_subject.as_deref() {
                     Some("auto") => Ok(None),
                     Some("boom") => Err(CampaignError::Unavailable("down")),
-                    Some("blank") => Ok(Some(ReplyDraftText { subject: String::new(), body: " ".into() })),
+                    Some("blank") => Ok(Some(ReplyDraftText {
+                        subject: String::new(),
+                        body: " ".into(),
+                    })),
                     _ => Ok(Some(ReplyDraftText {
                         subject: "Re".into(),
                         body: format!("Hi {}", request.recipient_email),
@@ -684,11 +744,19 @@ mod test {
 
     #[tokio::test]
     async fn only_real_text_is_stored_and_failures_defer_the_draft() {
-        let requests = vec![request("ok"), request("auto"), request("boom"), request("blank")];
+        let requests = vec![
+            request("ok"),
+            request("auto"),
+            request("boom"),
+            request("blank"),
+        ];
         let ids: Vec<_> = requests.iter().map(|r| r.id).collect();
         let out = write_drafts(&Fake, requests).await;
         assert_eq!(out.iter().map(|(id, _)| *id).collect::<Vec<_>>(), ids);
-        assert_eq!(out[0].1.as_ref().map(|t| t.body.as_str()), Some("Hi ada@example.com"));
+        assert_eq!(
+            out[0].1.as_ref().map(|t| t.body.as_str()),
+            Some("Hi ada@example.com")
+        );
         assert!(out[1..].iter().all(|(_, text)| text.is_none()));
     }
 
@@ -707,7 +775,12 @@ mod test {
 
     #[test]
     fn fresh_sends_go_to_the_least_loaded_usable_mailbox() {
-        let usage = [slot(10, 9, true), slot(100, 20, true), slot(100, 0, false), slot(5, 5, true)];
+        let usage = [
+            slot(10, 9, true),
+            slot(100, 20, true),
+            slot(100, 0, false),
+            slot(5, 5, true),
+        ];
         assert!(matches!(pick(&usage, None), Pick::Fresh(1)));
     }
 

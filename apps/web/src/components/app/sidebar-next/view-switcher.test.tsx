@@ -127,6 +127,7 @@ describe('ViewSwitcher', () => {
       'Customers',
       'Calls',
       'Scheduling',
+      'Campaigns',
     ]);
     expect(screen.getByRole('menuitem', { current: 'page' }).textContent).toBe(
       'Email'

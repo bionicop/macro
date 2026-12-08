@@ -54,6 +54,23 @@ pub(crate) fn is_allowed_original_url(url: &Url) -> bool {
         macro_env::Environment::Local => Some(crate::api::utils::default_redirect_url()),
         _ => None,
     };
+    // Local stacks reached over a private network (for example a tailnet name)
+    // can list extra exact https origins in `LOCAL_EXTRA_ALLOWED_ORIGINS`
+    // (comma separated). Ignored outside the local environment.
+    if local_origin.is_some()
+        && url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && std::env::var("LOCAL_EXTRA_ALLOWED_ORIGINS")
+            .ok()
+            .is_some_and(|list| {
+                list.split(',')
+                    .filter_map(|o| Url::parse(o.trim()).ok())
+                    .any(|o| o.origin() == url.origin())
+            })
+    {
+        return true;
+    }
     is_allowed_original_url_with_local_origin(url, local_origin.as_ref())
 }
 

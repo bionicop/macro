@@ -2,11 +2,12 @@
 //! database domain's writer exactly as CRM pipelines are.
 
 use crate::domain::models::{
-    Campaign, CampaignBlueprint, CampaignSettings, CampaignSharing, CampaignStats,
-    CampaignStatus, DailyCounts, DailyRange, DueRecipient, Enrollment, FirstSend, Recipient, RecipientState,
-    RecipientUpdate, Reservation, Reserved, SendRecord, SendStatus, Sender, SenderMailbox,
-    ReplyDraft, ReplyDraftOutcome, ReplyDraftRequest, ReplyDraftStatus, ReplyDraftText,
-    ReplyDraftUpdate, SenderUsage, SendersOutcome, Step, StepCondition, StepInput, StepStats, StepsOutcome,
+    Campaign, CampaignBlueprint, CampaignSettings, CampaignSharing, CampaignStats, CampaignStatus,
+    DailyCounts, DailyRange, DueRecipient, Enrollment, FirstSend, Recipient, RecipientState,
+    RecipientUpdate, ReplyDraft, ReplyDraftOutcome, ReplyDraftRequest, ReplyDraftStatus,
+    ReplyDraftText, ReplyDraftUpdate, Reservation, Reserved, SendRecord, SendStatus, Sender,
+    SenderMailbox, SenderUsage, SendersOutcome, Step, StepCondition, StepInput, StepStats,
+    StepsOutcome,
 };
 use crate::domain::ports::{CampaignRepo, SenderRepo};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -96,7 +97,8 @@ impl DraftRow {
             thread_id: self.thread_id,
             inbound_subject: self.inbound_subject,
             inbound_text: self.inbound_text,
-            status: ReplyDraftStatus::parse(&self.status).ok_or_else(|| decode("Invalid draft status"))?,
+            status: ReplyDraftStatus::parse(&self.status)
+                .ok_or_else(|| decode("Invalid draft status"))?,
             draft_subject: self.draft_subject,
             draft_body: self.draft_body,
             created_at: self.created_at,
@@ -145,7 +147,10 @@ async fn mark_send(
 }
 
 /// Lock a live campaign for a policy change in `tx`.
-async fn lock_campaign(tx: &mut Transaction<'static, Postgres>, id: Uuid) -> Result<bool, sqlx::Error> {
+async fn lock_campaign(
+    tx: &mut Transaction<'static, Postgres>,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
     sqlx::query!("SET LOCAL lock_timeout = '5s'")
         .execute(&mut **tx)
         .await?;
@@ -303,7 +308,11 @@ where
     }
 
     #[tracing::instrument(skip_all, err)]
-    async fn share(&self, campaign: &Campaign, sharing: CampaignSharing) -> Result<(), Self::Error> {
+    async fn share(
+        &self,
+        campaign: &Campaign,
+        sharing: CampaignSharing,
+    ) -> Result<(), Self::Error> {
         let mut tx = self.pool.begin().await?;
         entity_access_db_utils::team_share::acquire_guard(&mut tx).await?;
         // Serialize sharing with campaign deletion.
@@ -340,8 +349,12 @@ where
 
     async fn channel_grants(&self, id: Uuid) -> Result<Vec<ChannelSharePermission>, Self::Error> {
         Ok(
-            entity_access_db_utils::get_direct_channel_grants(&self.pool, &id, EntityType::Campaign)
-                .await?,
+            entity_access_db_utils::get_direct_channel_grants(
+                &self.pool,
+                &id,
+                EntityType::Campaign,
+            )
+            .await?,
         )
     }
 
@@ -366,7 +379,11 @@ where
         Ok(true)
     }
 
-    async fn update_settings(&self, id: Uuid, settings: &CampaignSettings) -> Result<(), Self::Error> {
+    async fn update_settings(
+        &self,
+        id: Uuid,
+        settings: &CampaignSettings,
+    ) -> Result<(), Self::Error> {
         sqlx::query!(
             "UPDATE campaign_entities SET time_zone = $2, time_zone_column_id = $3, window_start_minute = $4, window_end_minute = $5, send_days = $6, stop_on_reply = $7, track_opens = $8, auto_draft_replies = $9, updated_at = now() WHERE id = $1 AND trashed_at IS NULL",
             id,
@@ -406,19 +423,21 @@ where
     }
 
     #[tracing::instrument(skip_all, err)]
-    async fn replace_steps(&self, id: Uuid, steps: &[StepInput]) -> Result<StepsOutcome, Self::Error> {
+    async fn replace_steps(
+        &self,
+        id: Uuid,
+        steps: &[StepInput],
+    ) -> Result<StepsOutcome, Self::Error> {
         let mut tx = self.pool.begin().await?;
         if !lock_campaign(&mut tx, id).await? {
             return Ok(StepsOutcome::NotLive);
         }
-        let existing: BTreeSet<Uuid> = sqlx::query_scalar!(
-            "SELECT id FROM campaign_steps WHERE campaign_id = $1",
-            id
-        )
-        .fetch_all(&mut *tx)
-        .await?
-        .into_iter()
-        .collect();
+        let existing: BTreeSet<Uuid> =
+            sqlx::query_scalar!("SELECT id FROM campaign_steps WHERE campaign_id = $1", id)
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .collect();
         let kept: BTreeSet<Uuid> = steps.iter().filter_map(|step| step.id).collect();
         if !kept.is_subset(&existing) {
             return Ok(StepsOutcome::UnknownStep);
@@ -577,13 +596,21 @@ where
     }
 
     #[tracing::instrument(skip_all, fields(count = recipients.len()), err)]
-    async fn enroll(&self, id: Uuid, team_id: Uuid, recipients: &[Enrollment]) -> Result<u64, Self::Error> {
+    async fn enroll(
+        &self,
+        id: Uuid,
+        team_id: Uuid,
+        recipients: &[Enrollment],
+    ) -> Result<u64, Self::Error> {
         if recipients.is_empty() {
             return Ok(0);
         }
         let rows: Vec<Uuid> = recipients.iter().map(|r| r.row_id.into_uuid()).collect();
         let contacts: Vec<Uuid> = recipients.iter().map(|r| r.contact_id).collect();
-        let emails: Vec<String> = recipients.iter().map(|r| r.email.trim().to_lowercase()).collect();
+        let emails: Vec<String> = recipients
+            .iter()
+            .map(|r| r.email.trim().to_lowercase())
+            .collect();
         let names: Vec<Option<String>> = recipients.iter().map(|r| r.name.clone()).collect();
         let zones: Vec<Option<String>> = recipients.iter().map(|r| r.time_zone.clone()).collect();
         let due: Vec<_> = recipients.iter().map(|r| r.next_send_at).collect();
@@ -756,8 +783,12 @@ where
         else {
             return Ok(ReplyDraftOutcome::NotFound);
         };
-        let current = ReplyDraftStatus::parse(&current).ok_or_else(|| decode("Invalid draft status"))?;
-        if matches!(current, ReplyDraftStatus::Sent | ReplyDraftStatus::Dismissed) {
+        let current =
+            ReplyDraftStatus::parse(&current).ok_or_else(|| decode("Invalid draft status"))?;
+        if matches!(
+            current,
+            ReplyDraftStatus::Sent | ReplyDraftStatus::Dismissed
+        ) {
             return Ok(ReplyDraftOutcome::Closed(current));
         }
         let row = sqlx::query_as!(
@@ -783,7 +814,7 @@ where
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(ReplyDraftOutcome::Updated(row.into_draft()?))
+        Ok(ReplyDraftOutcome::Updated(Box::new(row.into_draft()?)))
     }
 
     async fn daily_stats(
@@ -794,7 +825,7 @@ where
         // Each event is cut into days by its own timestamp, in the caller's
         // zone; the half-open [lo, hi) bounds are the zone's midnights, so a
         // DST day is 23 or 25 hours long rather than skewing its neighbours.
-        let rows: Vec<(NaiveDate, i64, i64, i64, i64)> = sqlx::query_as(
+        let rows = sqlx::query!(
             r#"WITH bounds AS (
                    SELECT ($2::date)::timestamp AT TIME ZONE $4 AS lo,
                           (($3::date) + 1)::timestamp AT TIME ZONE $4 AS hi
@@ -819,29 +850,29 @@ where
                    WHERE s.campaign_id = ANY($1)
                      AND s.bounced_at >= b.lo AND s.bounced_at < b.hi
                )
-               SELECT day,
-                      count(*) FILTER (WHERE kind = 1),
-                      count(*) FILTER (WHERE kind = 2),
-                      count(*) FILTER (WHERE kind = 3),
-                      count(*) FILTER (WHERE kind = 4)
+               SELECT day AS "day!",
+                      count(*) FILTER (WHERE kind = 1) AS "sent!",
+                      count(*) FILTER (WHERE kind = 2) AS "opened!",
+                      count(*) FILTER (WHERE kind = 3) AS "replied!",
+                      count(*) FILTER (WHERE kind = 4) AS "bounced!"
                FROM events GROUP BY day ORDER BY day"#,
+            ids,
+            range.from,
+            range.to,
+            range.tz.name(),
         )
-        .bind(ids)
-        .bind(range.from)
-        .bind(range.to)
-        .bind(range.tz.name())
         .fetch_all(&self.pool)
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(day, sent, opened, replied, bounced)| {
+            .map(|row| {
                 (
-                    day,
+                    row.day,
                     DailyCounts {
-                        sent: count(sent),
-                        opened: count(opened),
-                        replied: count(replied),
-                        bounced: count(bounced),
+                        sent: count(row.sent),
+                        opened: count(row.opened),
+                        replied: count(row.replied),
+                        bounced: count(row.bounced),
                     },
                 )
             })
@@ -950,7 +981,11 @@ where
             .collect())
     }
 
-    async fn sender_usage(&self, id: Uuid, since: DateTime<Utc>) -> Result<Vec<SenderUsage>, Self::Error> {
+    async fn sender_usage(
+        &self,
+        id: Uuid,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<SenderUsage>, Self::Error> {
         sqlx::query!(
             r#"SELECT s.link_id, s.identity_id, s.daily_cap,
                       coalesce(l.macro_id, i.user_id) AS owner,
@@ -1204,7 +1239,10 @@ where
         Ok(marked as u64)
     }
 
-    async fn pending_reply_drafts(&self, limit: u32) -> Result<Vec<ReplyDraftRequest>, Self::Error> {
+    async fn pending_reply_drafts(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<ReplyDraftRequest>, Self::Error> {
         // A draft nobody could write is asked again only after an hour, so
         // one stubborn reply cannot starve the queue behind it.
         Ok(sqlx::query!(

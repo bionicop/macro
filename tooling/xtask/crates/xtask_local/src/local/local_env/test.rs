@@ -473,6 +473,24 @@ fn the_agent_harness_uses_local_containers_and_wipes_daytona() {
 }
 
 #[test]
+fn campaigns_can_store_identities_and_send_locally() {
+    let env = local_env();
+    assert_eq!(
+        env.get("CAMPAIGN_IDENTITY_KMS_KEY_ID").map(String::as_str),
+        Some(resources::CAMPAIGN_IDENTITY_KMS_ALIAS)
+    );
+    assert_eq!(
+        env.get("CAMPAIGN_SENDER_ENABLED").map(String::as_str),
+        Some("true")
+    );
+    // The link signer needs at least 32 bytes or links are sent unsigned.
+    assert!(
+        env.get("CAMPAIGN_LINK_SECRET")
+            .is_some_and(|s| s.len() >= 32)
+    );
+}
+
+#[test]
 fn the_whatsapp_session_service_never_points_at_the_fake_server() {
     let env = local_env();
     // Tests point the client at a fake server; a local stack never does.

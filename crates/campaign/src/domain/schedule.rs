@@ -21,8 +21,9 @@ pub fn parse_zone(name: &str) -> Option<Tz> {
 impl SendWindow {
     /// Validate a campaign's settings and build its default window.
     pub fn from_settings(settings: &CampaignSettings) -> Result<Self, CampaignError> {
-        let zone = parse_zone(&settings.time_zone)
-            .ok_or(CampaignError::Invalid("Use an IANA time zone such as America/New_York"))?;
+        let zone = parse_zone(&settings.time_zone).ok_or(CampaignError::Invalid(
+            "Use an IANA time zone such as America/New_York",
+        ))?;
         Self::new(
             zone,
             settings.window_start_minute,
@@ -32,7 +33,12 @@ impl SendWindow {
     }
 
     /// Validate a window.
-    pub fn new(zone: Tz, start_minute: u16, end_minute: u16, days: u8) -> Result<Self, CampaignError> {
+    pub fn new(
+        zone: Tz,
+        start_minute: u16,
+        end_minute: u16,
+        days: u8,
+    ) -> Result<Self, CampaignError> {
         if start_minute >= end_minute || end_minute > 1440 {
             return Err(CampaignError::Invalid(
                 "The sending window must start before it ends, within one day",
@@ -152,8 +158,13 @@ mod test {
     #[test]
     fn a_daylight_saving_gap_moves_forward() {
         // 02:00 to 03:00 does not exist in New York on 8 March 2026.
-        let window =
-            SendWindow::new(chrono_tz::America::New_York, 2 * 60 + 30, 4 * 60, 0b111_1111).unwrap();
+        let window = SendWindow::new(
+            chrono_tz::America::New_York,
+            2 * 60 + 30,
+            4 * 60,
+            0b111_1111,
+        )
+        .unwrap();
         assert_eq!(
             window.next_open(utc("2026-03-08T05:00:00Z")),
             utc("2026-03-08T07:00:00Z")

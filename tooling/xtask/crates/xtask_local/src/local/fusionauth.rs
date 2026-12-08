@@ -129,11 +129,21 @@ fn last_kickstart_request(instance: &Instance) -> Result<String> {
 }
 
 fn redirect_urls(instance: &Instance) -> Result<Vec<String>> {
-    Ok(kickstart::redirect_urls(
+    let mut urls = kickstart::redirect_urls(
         instance.port(Port::Frontend),
         instance.port(Port::Auth),
         &[proxy::url(instance), frontend::https_origin(instance)?],
-    ))
+    );
+    // A stack reached over a private network (for example a tailnet name) lists
+    // its extra authorized redirect URLs here, comma separated.
+    if let Ok(extra) = std::env::var("LOCAL_FUSIONAUTH_EXTRA_REDIRECT_URLS") {
+        for url in extra.split(',').map(str::trim).filter(|u| !u.is_empty()) {
+            if !urls.iter().any(|u| u == url) {
+                urls.push(url.to_string());
+            }
+        }
+    }
+    Ok(urls)
 }
 
 /// Write this instance's OAuth redirect URLs into the FusionAuth application.

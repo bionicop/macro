@@ -74,6 +74,20 @@ impl SystemOneJev {
         )
     }
 
+    /// The deployment's decision model: TypeSafe's Jev when `typesafe_key` is
+    /// set, otherwise Clef Flash when `CLOUDFLARE_ACCOUNT_ID` and
+    /// `CLOUDFLARE_API_TOKEN` are both set. `None` when neither is configured,
+    /// so Jev-backed features stay off.
+    pub fn from_env(typesafe_key: Option<&str>) -> Option<Result<Self, SystemOneConfigError>> {
+        if let Some(key) = typesafe_key.filter(|key| !key.trim().is_empty()) {
+            return Some(Self::typesafe(key));
+        }
+        let read = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        let account = read("CLOUDFLARE_ACCOUNT_ID")?;
+        let token = read("CLOUDFLARE_API_TOKEN")?;
+        Some(Self::clef_flash(&account, &token))
+    }
+
     /// Cloudflare Workers AI's Clef Flash; construct once at startup.
     pub fn clef_flash(account_id: &str, api_token: &str) -> Result<Self, SystemOneConfigError> {
         Self::clef_flash_at(account_id, api_token, CLOUDFLARE_BASE_URL)

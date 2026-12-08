@@ -1,0 +1,49 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH bounds AS (\n                   SELECT ($2::date)::timestamp AT TIME ZONE $4 AS lo,\n                          (($3::date) + 1)::timestamp AT TIME ZONE $4 AS hi\n               ), events AS (\n                   SELECT (s.sent_at AT TIME ZONE $4)::date AS day, 1 AS kind\n                   FROM campaign_sends s, bounds b\n                   WHERE s.campaign_id = ANY($1) AND s.status = 'sent'\n                     AND s.sent_at >= b.lo AND s.sent_at < b.hi\n                   UNION ALL\n                   SELECT (s.opened_at AT TIME ZONE $4)::date, 2\n                   FROM campaign_sends s, bounds b\n                   WHERE s.campaign_id = ANY($1)\n                     AND s.opened_at >= b.lo AND s.opened_at < b.hi\n                   UNION ALL\n                   SELECT (s.replied_at AT TIME ZONE $4)::date, 3\n                   FROM campaign_sends s, bounds b\n                   WHERE s.campaign_id = ANY($1)\n                     AND s.replied_at >= b.lo AND s.replied_at < b.hi\n                   UNION ALL\n                   SELECT (s.bounced_at AT TIME ZONE $4)::date, 4\n                   FROM campaign_sends s, bounds b\n                   WHERE s.campaign_id = ANY($1)\n                     AND s.bounced_at >= b.lo AND s.bounced_at < b.hi\n               )\n               SELECT day AS \"day!\",\n                      count(*) FILTER (WHERE kind = 1) AS \"sent!\",\n                      count(*) FILTER (WHERE kind = 2) AS \"opened!\",\n                      count(*) FILTER (WHERE kind = 3) AS \"replied!\",\n                      count(*) FILTER (WHERE kind = 4) AS \"bounced!\"\n               FROM events GROUP BY day ORDER BY day",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "day!",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 1,
+        "name": "sent!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "opened!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "replied!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "bounced!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Date",
+        "Date",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "fa048a9b482733f6d9b0f6f2fa3b43ea87c53abf1f47d143fa76ba82998aecdc"
+}

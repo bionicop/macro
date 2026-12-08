@@ -46,10 +46,14 @@ impl SendGridSender {
         match response.status() {
             StatusCode::OK => {}
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                return Err(DeliveryError::Rejected("SendGrid refused the API key".into()));
+                return Err(DeliveryError::Rejected(
+                    "SendGrid refused the API key".into(),
+                ));
             }
             status => {
-                return Err(DeliveryError::Transient(format!("SendGrid answered {status}")));
+                return Err(DeliveryError::Transient(format!(
+                    "SendGrid answered {status}"
+                )));
             }
         }
         let body: Value = response

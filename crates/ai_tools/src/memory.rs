@@ -67,8 +67,9 @@ fn memory_activity(pool: sqlx::PgPool) -> Arc<dyn MemoryActivity> {
 /// The privacy judge: TypeSafe's Jev when `TYPESAFE_API_KEY` is set. Without
 /// it nothing passes review, so this host saves no memory.
 fn build_memory_judge(recorder: Arc<dyn ai_usage::UsageRecorder>) -> Arc<dyn MemoryJudge> {
-    let provider = jev::outbound::TypesafeApiKey::new()
-        .and_then(|key| key.value().map(jev::outbound::SystemOneJev::typesafe));
+    let key = jev::outbound::TypesafeApiKey::new();
+    let provider =
+        jev::outbound::SystemOneJev::from_env(key.as_ref().and_then(|key| key.value()));
     match provider {
         Some(Ok(provider)) => Arc::new(JevMemoryJudge::new(jev::domain::JevClassifier::new(
             provider, recorder,
@@ -78,7 +79,9 @@ fn build_memory_judge(recorder: Arc<dyn ai_usage::UsageRecorder>) -> Arc<dyn Mem
             Arc::new(UnconfiguredJudge)
         }
         None => {
-            tracing::warn!("TYPESAFE_API_KEY is unset; no memory will be saved on this host");
+            tracing::warn!(
+                "neither TYPESAFE_API_KEY nor CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN is set; no memory will be saved on this host"
+            );
             Arc::new(UnconfiguredJudge)
         }
     }

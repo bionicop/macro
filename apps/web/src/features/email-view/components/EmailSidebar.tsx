@@ -1,7 +1,7 @@
 import { ViewSidebar } from '@app/components/view-shell';
 import { SidebarCreateButton } from '@app/components/view-shell/SidebarCreateButton';
-import { SidebarRoutineSuggestions } from '@app/features/routine-suggestions/routine-suggestions';
 import { MailCampaignsSection } from '@app/features/campaigns/components/mail-campaigns-section';
+import { SidebarRoutineSuggestions } from '@app/features/routine-suggestions/routine-suggestions';
 import { t } from '@app/lib/i18n';
 import { useSplitLayout } from '@components/app/split-layout/layout';
 import { isTouchDevice } from '@core/mobile/isTouchDevice';

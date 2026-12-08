@@ -45,7 +45,12 @@ impl<Send: EmailSendService + 'static> InboxSend for CampaignInbox<Send> {
         };
         let attempt = self
             .service
-            .send_email(owner.clone(), link_id, SendAttemptId(email.send_id), snapshot)
+            .send_email(
+                owner.clone(),
+                link_id,
+                SendAttemptId(email.send_id),
+                snapshot,
+            )
             .await
             .map_err(|err| match err {
                 // The attempt exists with other content: something already
@@ -81,7 +86,10 @@ fn draft(owner: &MacroUserIdStr<'static>, email: &OutboundEmail) -> CreateDraftI
         frozen_signature_html: None,
         draft_generation: 0,
         sender_email: None,
-        db_id: None,
+        // The durable outbox admits a send only under a draft handle. The send
+        // id is one that cannot collide, and replaying an interrupted send
+        // resolves to the same message.
+        db_id: Some(email.send_id),
         provider_id: None,
         replying_to_id: email.replying_to,
         provider_thread_id: None,
@@ -103,5 +111,36 @@ fn draft(owner: &MacroUserIdStr<'static>, email: &OutboundEmail) -> CreateDraftI
         actor: Some(owner.clone()),
         draft_client_binding: None,
         thread_client_binding: None,
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    /// Email's durable outbox rejects a send with no draft handle, so a
+    /// campaign send must carry one, and the same one when replayed.
+    #[test]
+    fn a_send_carries_its_id_as_the_draft_handle() {
+        let owner = MacroUserIdStr::parse_from_str("macro|owner@example.com")
+            .expect("valid user id")
+            .into_owned();
+        let email = OutboundEmail {
+            send_id: Uuid::now_v7(),
+            to_email: "bob@example.com".into(),
+            to_name: None,
+            subject: "Hello".into(),
+            body_html: "<p>Hi</p>".into(),
+            body_text: "Hi".into(),
+            body_macro: None,
+            rfc_message_id: None,
+            replying_to: None,
+            in_reply_to: None,
+            unsubscribe_url: None,
+        };
+        let input = draft(&owner, &email);
+        assert_eq!(input.db_id, Some(email.send_id));
+        assert_eq!(input.to.len(), 1);
+        assert_eq!(draft(&owner, &email).db_id, input.db_id);
     }
 }

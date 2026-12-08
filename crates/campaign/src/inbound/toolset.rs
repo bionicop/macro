@@ -13,7 +13,8 @@ mod read;
 mod send;
 
 use crate::domain::models::{
-    CampaignError, CampaignSettings, CampaignSharing, Sender, SenderMailbox, Step, StepCondition, StepInput,
+    CampaignError, CampaignSettings, CampaignSharing, Sender, SenderMailbox, Step, StepCondition,
+    StepInput,
 };
 use crate::domain::service::CampaignService;
 use ai_toolset::{AsyncToolCollection, RequestContext, ToolCallError};
@@ -102,7 +103,12 @@ async fn campaign_receipt<T: RequiredPermission, E: EntityAccessService>(
     id: Uuid,
 ) -> Result<EntityAccessReceipt<T>, ToolCallError> {
     access
-        .generate_entity_access_receipt::<T>(&request.user_id, None, &id.to_string(), EntityType::Campaign)
+        .generate_entity_access_receipt::<T>(
+            &request.user_id,
+            None,
+            &id.to_string(),
+            EntityType::Campaign,
+        )
         .await
         .map_err(|err| ToolCallError {
             description: "Campaign not found, or the user may not do that to it".to_string(),
@@ -221,7 +227,9 @@ impl ToolSettings {
             send_days: self.send_days,
             stop_on_reply: self.stop_on_reply,
             track_opens: self.track_opens,
-            auto_draft_replies: self.auto_draft_replies.unwrap_or(current.auto_draft_replies),
+            auto_draft_replies: self
+                .auto_draft_replies
+                .unwrap_or(current.auto_draft_replies),
         }
     }
 }

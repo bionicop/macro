@@ -2,8 +2,8 @@
 //! encrypted to their owner.
 
 use super::models::{
-    CampaignError, CreateSendingIdentity, IdentityCredentials, IdentityTransport,
-    SendingIdentity, StoredIdentity,
+    CampaignError, CreateSendingIdentity, IdentityCredentials, IdentityTransport, SendingIdentity,
+    StoredIdentity,
 };
 use super::ports::{IdentityRepo, Outbox, SecretCipher};
 use super::service::storage;
@@ -50,7 +50,9 @@ pub struct IdentityServiceImpl<Repo, Cipher, Out> {
 }
 
 fn host(value: Option<String>, missing: &'static str) -> Result<String, CampaignError> {
-    let value = value.map(|host| host.trim().to_ascii_lowercase()).unwrap_or_default();
+    let value = value
+        .map(|host| host.trim().to_ascii_lowercase())
+        .unwrap_or_default();
     if value.is_empty()
         || value.len() > 253
         || !value
@@ -66,8 +68,13 @@ fn host(value: Option<String>, missing: &'static str) -> Result<String, Campaign
 fn identity(input: &CreateSendingIdentity) -> Result<SendingIdentity, CampaignError> {
     let from_email = input.from_email.trim().to_lowercase();
     match from_email.split_once('@') {
-        Some((local, domain)) if !local.is_empty() && domain.contains('.') && from_email.len() <= 320 => {}
-        _ => return Err(CampaignError::Invalid("From address is not a valid email address")),
+        Some((local, domain))
+            if !local.is_empty() && domain.contains('.') && from_email.len() <= 320 => {}
+        _ => {
+            return Err(CampaignError::Invalid(
+                "From address is not a valid email address",
+            ));
+        }
     }
     if input.secret.expose().is_empty() || input.secret.expose().len() > MAX_SECRET {
         return Err(CampaignError::Invalid("Password or API key is required"));
@@ -95,7 +102,9 @@ fn identity(input: &CreateSendingIdentity) -> Result<SendingIdentity, CampaignEr
         let port = input
             .smtp_port
             .filter(|port| SMTP_PORTS.contains(port))
-            .ok_or(CampaignError::Invalid("SMTP port must be 25, 465, 587 or 2525"))?;
+            .ok_or(CampaignError::Invalid(
+                "SMTP port must be 25, 465, 587 or 2525",
+            ))?;
         let username = input
             .username
             .as_deref()
@@ -105,7 +114,11 @@ fn identity(input: &CreateSendingIdentity) -> Result<SendingIdentity, CampaignEr
         identity.smtp_host = Some(host(input.smtp_host.clone(), "SMTP host is required")?);
         identity.smtp_port = Some(port);
         identity.username = Some(username.to_string());
-        if input.imap_host.as_deref().is_some_and(|host| !host.trim().is_empty()) {
+        if input
+            .imap_host
+            .as_deref()
+            .is_some_and(|host| !host.trim().is_empty())
+        {
             if input.imap_port.is_some_and(|port| port != IMAP_PORT) {
                 return Err(CampaignError::Invalid("IMAP port must be 993"));
             }
@@ -119,7 +132,11 @@ fn identity(input: &CreateSendingIdentity) -> Result<SendingIdentity, CampaignEr
 impl<Repo, Cipher, Out> IdentityServiceImpl<Repo, Cipher, Out> {
     /// Compose at the application root.
     pub fn new(repo: Repo, cipher: Option<Cipher>, outbox: Out) -> Self {
-        Self { repo, cipher, outbox }
+        Self {
+            repo,
+            cipher,
+            outbox,
+        }
     }
 }
 
@@ -136,10 +153,9 @@ impl<Repo: IdentityRepo, Cipher: SecretCipher, Out> IdentityServiceImpl<Repo, Ci
         if stored.user_id != owner {
             return Ok(None);
         }
-        let cipher = self
-            .cipher
-            .as_ref()
-            .ok_or(CampaignError::Unavailable("Sending identities are not configured"))?;
+        let cipher = self.cipher.as_ref().ok_or(CampaignError::Unavailable(
+            "Sending identities are not configured",
+        ))?;
         let secret = cipher
             .decrypt(&stored.user_id, &stored.secret)
             .await
@@ -157,7 +173,10 @@ where
     Cipher: SecretCipher,
     Out: Outbox,
 {
-    async fn list(&self, user: &MacroUserIdStr<'static>) -> Result<Vec<SendingIdentity>, CampaignError> {
+    async fn list(
+        &self,
+        user: &MacroUserIdStr<'static>,
+    ) -> Result<Vec<SendingIdentity>, CampaignError> {
         Ok(self
             .repo
             .list_identities(user.as_ref())
@@ -174,10 +193,9 @@ where
         user: &MacroUserIdStr<'static>,
         input: CreateSendingIdentity,
     ) -> Result<SendingIdentity, CampaignError> {
-        let cipher = self
-            .cipher
-            .as_ref()
-            .ok_or(CampaignError::Unavailable("Sending identities are not configured"))?;
+        let cipher = self.cipher.as_ref().ok_or(CampaignError::Unavailable(
+            "Sending identities are not configured",
+        ))?;
         let mut identity = identity(&input)?;
         let credentials = IdentityCredentials {
             identity: identity.clone(),

@@ -341,7 +341,7 @@ pub struct ReplyDraftUpdate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplyDraftOutcome {
     /// Saved.
-    Updated(ReplyDraft),
+    Updated(Box<ReplyDraft>),
     /// No such draft in this campaign.
     NotFound,
     /// Already sent or dismissed.
@@ -572,7 +572,9 @@ impl DailyRange {
     /// (UTC when none is given).
     pub fn new(from: NaiveDate, to: NaiveDate, tz: Option<&str>) -> Result<Self, CampaignError> {
         if from > to {
-            return Err(CampaignError::Invalid("Start the range on or before its end"));
+            return Err(CampaignError::Invalid(
+                "Start the range on or before its end",
+            ));
         }
         if (to - from).num_days() + 1 > MAX_DAILY_DAYS {
             return Err(CampaignError::Invalid("Ask for at most 366 days at a time"));

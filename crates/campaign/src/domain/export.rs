@@ -30,9 +30,15 @@ pub fn recipients_csv(recipients: &[Recipient]) -> String {
             recipient.state.as_str().to_string(),
             // Positions already count from one, like the steps people see.
             recipient.next_position.to_string(),
-            recipient.next_send_at.map(|at| at.to_rfc3339()).unwrap_or_default(),
+            recipient
+                .next_send_at
+                .map(|at| at.to_rfc3339())
+                .unwrap_or_default(),
             recipient.time_zone.clone().unwrap_or_default(),
-            recipient.contact_id.map(|id| id.to_string()).unwrap_or_default(),
+            recipient
+                .contact_id
+                .map(|id| id.to_string())
+                .unwrap_or_default(),
             recipient.enrolled_at.to_rfc3339(),
         ];
         let row: Vec<String> = cells.iter().map(|cell| cell_text(cell)).collect();
@@ -91,13 +97,19 @@ mod test {
 
     #[test]
     fn quotes_commas_quotes_and_line_breaks() {
-        let csv = recipients_csv(&[recipient("ada@example.com", Some("Lovelace, \"Ada\"\nCountess"))]);
+        let csv = recipients_csv(&[recipient(
+            "ada@example.com",
+            Some("Lovelace, \"Ada\"\nCountess"),
+        )]);
         assert!(csv.contains("\"Lovelace, \"\"Ada\"\"\nCountess\""));
     }
 
     #[test]
     fn spreadsheet_formulas_are_neutralised() {
-        let csv = recipients_csv(&[recipient("ada@example.com", Some("=HYPERLINK(\"http://x\")"))]);
+        let csv = recipients_csv(&[recipient(
+            "ada@example.com",
+            Some("=HYPERLINK(\"http://x\")"),
+        )]);
         assert!(csv.contains("'=HYPERLINK"));
         assert!(!csv.contains(",=HYPERLINK") && !csv.contains(",\"=HYPERLINK"));
         assert_eq!(cell_text("@SUM(A1)"), "'@SUM(A1)");

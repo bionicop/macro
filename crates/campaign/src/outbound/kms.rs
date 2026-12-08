@@ -44,7 +44,10 @@ fn context(owner: &str) -> Result<HashMap<String, String>, KmsCipherError> {
     }
     Ok(HashMap::from([
         ("macro:purpose".to_owned(), ENCRYPTION_PURPOSE.to_owned()),
-        ("macro:encryption-version".to_owned(), ENCRYPTION_VERSION.to_string()),
+        (
+            "macro:encryption-version".to_owned(),
+            ENCRYPTION_VERSION.to_string(),
+        ),
         ("macro:user-id".to_owned(), owner.to_owned()),
     ]))
 }
@@ -85,7 +88,8 @@ impl SecretCipher for KmsSecretCipher {
             .send()
             .await
             .map_err(|_| KmsCipherError)?;
-        let plaintext = zeroize::Zeroizing::new(response.plaintext.ok_or(KmsCipherError)?.into_inner());
+        let plaintext =
+            zeroize::Zeroizing::new(response.plaintext.ok_or(KmsCipherError)?.into_inner());
         let text = std::str::from_utf8(&plaintext).map_err(|_| KmsCipherError)?;
         Ok(Secret::new(text.to_owned()))
     }

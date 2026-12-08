@@ -23,6 +23,9 @@ export function modelProvider(
   const id = model?.trim().toLowerCase();
   if (!id) return undefined;
   const slug = id.replace(/^[\w.-]+\//, '');
+  // This stack runs every agent turn on DeepSeek V4.1, so its one picker entry
+  // wears DeepSeek's mark.
+  if (slug === 'gemini-3.8-flash') return 'deepseek';
   if (slug.startsWith('kimi') || slug.includes('kimi-k')) return 'kimi';
   if (slug.startsWith('deepseek') || slug.includes('deepseek'))
     return 'deepseek';

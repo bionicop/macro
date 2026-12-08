@@ -29,7 +29,10 @@ impl MergeFields {
         let name = name.unwrap_or_default().trim();
         fields.insert("email", email);
         fields.insert("name", name);
-        fields.insert("first name", name.split_whitespace().next().unwrap_or_default());
+        fields.insert(
+            "first name",
+            name.split_whitespace().next().unwrap_or_default(),
+        );
         fields
     }
 }

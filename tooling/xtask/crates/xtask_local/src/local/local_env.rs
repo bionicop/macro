@@ -429,6 +429,18 @@ impl InfraEnv {
             "MCP_OAUTH_KMS_KEY_ID".into(),
             resources::MCP_OAUTH_KMS_ALIAS.into(),
         );
+        // Campaigns: the key sealing sending-identity secrets, the in-process
+        // sender loop, and the secret signing unsubscribe/open links (a local
+        // stack's links never leave the machine, so a fixed value is fine).
+        env.insert(
+            "CAMPAIGN_IDENTITY_KMS_KEY_ID".into(),
+            resources::CAMPAIGN_IDENTITY_KMS_ALIAS.into(),
+        );
+        env.insert("CAMPAIGN_SENDER_ENABLED".into(), "true".into());
+        env.insert(
+            "CAMPAIGN_LINK_SECRET".into(),
+            "local-campaign-link-secret-not-for-production".into(),
+        );
         // Dummy creds: the SDK talks to LocalStack, never real AWS.
         env.insert("AWS_ACCESS_KEY_ID".into(), "test".into());
         env.insert("AWS_SECRET_ACCESS_KEY".into(), "test".into());

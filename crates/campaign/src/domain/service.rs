@@ -7,9 +7,10 @@ use super::events::{
 };
 use super::models::{
     AccessibleCampaign, Campaign, CampaignBlueprint, CampaignError, CampaignSettings,
-    CampaignSharing, CampaignStats, CampaignStatus, CreateCampaign, DailyRange, DailyStats, Enrollment, LaunchCampaign,
-    LaunchOutcome, Recipient, Recipients, ReplyDraft, ReplyDraftOutcome, ReplyDraftStatus,
-    ReplyDraftUpdate, Sender, SendersOutcome, Step, StepInput, StepsOutcome,
+    CampaignSharing, CampaignStats, CampaignStatus, CreateCampaign, DailyRange, DailyStats,
+    Enrollment, LaunchCampaign, LaunchOutcome, Recipient, Recipients, ReplyDraft,
+    ReplyDraftOutcome, ReplyDraftStatus, ReplyDraftUpdate, Sender, SendersOutcome, Step, StepInput,
+    StepsOutcome,
 };
 use super::ports::{CampaignRepo, ContactDirectory};
 use super::schedule::{SendWindow, parse_zone};
@@ -250,7 +251,9 @@ fn actor<T: RequiredPermission>(
 
 /// Who a receipt says is acting, as events record it. Internal and
 /// anonymous receipts have nobody to attribute the change to.
-fn receipt_attribution<T: RequiredPermission>(receipt: &EntityAccessReceipt<T>) -> Option<Attribution> {
+fn receipt_attribution<T: RequiredPermission>(
+    receipt: &EntityAccessReceipt<T>,
+) -> Option<Attribution> {
     match receipt.auth() {
         EntityAccessAuth::Authenticated(user) => Some(Attribution::user(user.clone())),
         EntityAccessAuth::Bot(bot) => Some(Attribution {
@@ -407,7 +410,10 @@ fn requested_channel_grants(
     Ok(grants)
 }
 
-fn share_permission(campaign: &Campaign, channels: Vec<ChannelSharePermission>) -> SharePermissionV2 {
+fn share_permission(
+    campaign: &Campaign,
+    channels: Vec<ChannelSharePermission>,
+) -> SharePermissionV2 {
     SharePermissionV2 {
         id: campaign.id.to_string(),
         owner: campaign.user_id.clone(),
@@ -568,7 +574,10 @@ where
         }
     }
 
-    pub(super) async fn recipient_table(&self, campaign: &Campaign) -> Result<TableDetail, CampaignError> {
+    pub(super) async fn recipient_table(
+        &self,
+        campaign: &Campaign,
+    ) -> Result<TableDetail, CampaignError> {
         self.databases
             .storage_tables(campaign.database_id)
             .await?
@@ -836,7 +845,10 @@ where
     ) -> Result<(), CampaignError> {
         let name = name(&input)?;
         let campaign = self.live(&receipt).await?;
-        self.repo.rename(campaign.id, &name).await.map_err(storage)?;
+        self.repo
+            .rename(campaign.id, &name)
+            .await
+            .map_err(storage)?;
         self.emit(CampaignTopicEvent::Renamed(CampaignRenamedMetadata {
             campaign_id: campaign.id,
             attribution: receipt_attribution(&receipt),
@@ -924,9 +936,13 @@ where
                 .columns
                 .iter()
                 .find(|detail| detail.column.id == column)
-                .ok_or(CampaignError::Invalid("Choose a column of the recipient table"))?;
+                .ok_or(CampaignError::Invalid(
+                    "Choose a column of the recipient table",
+                ))?;
             if found.definition.definition.data_type != DataType::String {
-                return Err(CampaignError::Invalid("Choose a text column for time zones"));
+                return Err(CampaignError::Invalid(
+                    "Choose a text column for time zones",
+                ));
             }
         }
         self.repo
@@ -960,7 +976,9 @@ where
             StepsOutcome::SentStepRemoved => Err(CampaignError::Conflict(
                 "A step that has been sent can be edited but not removed",
             )),
-            StepsOutcome::UnknownStep => Err(CampaignError::Invalid("Keep this campaign's own steps")),
+            StepsOutcome::UnknownStep => {
+                Err(CampaignError::Invalid("Keep this campaign's own steps"))
+            }
             StepsOutcome::NotLive => Err(CampaignError::NotFound),
         }
     }
@@ -1077,7 +1095,10 @@ where
         self.enroll_rows(&campaign, first.delay_minutes).await
     }
 
-    async fn pause(&self, receipt: EntityAccessReceipt<EditAccessLevel>) -> Result<(), CampaignError> {
+    async fn pause(
+        &self,
+        receipt: EntityAccessReceipt<EditAccessLevel>,
+    ) -> Result<(), CampaignError> {
         let campaign = self.live(&receipt).await?;
         if !self
             .repo
@@ -1137,7 +1158,9 @@ where
             after = page.get(999).map(|recipient| recipient.row_id);
             all.extend(page.into_iter().take(1000));
             if all.len() > EXPORT_LIMIT {
-                return Err(CampaignError::Invalid("Too many recipients to export at once"));
+                return Err(CampaignError::Invalid(
+                    "Too many recipients to export at once",
+                ));
             }
             if !more {
                 return Ok(all);
@@ -1151,7 +1174,9 @@ where
         rows: Vec<RowId>,
     ) -> Result<u64, CampaignError> {
         if rows.len() > 1000 {
-            return Err(CampaignError::Invalid("Remove at most 1000 recipients at a time"));
+            return Err(CampaignError::Invalid(
+                "Remove at most 1000 recipients at a time",
+            ));
         }
         let campaign = self.live(&receipt).await?;
         self.repo
@@ -1201,7 +1226,7 @@ where
             .await
             .map_err(storage)?
         {
-            ReplyDraftOutcome::Updated(draft) => Ok(draft),
+            ReplyDraftOutcome::Updated(draft) => Ok(*draft),
             ReplyDraftOutcome::NotFound => Err(CampaignError::NotFound),
             ReplyDraftOutcome::Closed(_) => Err(CampaignError::Conflict(
                 "This draft was already sent or dismissed",
@@ -1234,11 +1259,7 @@ where
             .into_iter()
             .map(|accessible| accessible.campaign.id)
             .collect();
-        let found = self
-            .repo
-            .daily_stats(&ids, &range)
-            .await
-            .map_err(storage)?;
+        let found = self.repo.daily_stats(&ids, &range).await.map_err(storage)?;
         Ok(range.fill(found))
     }
 }
@@ -1274,7 +1295,10 @@ mod test {
         let input: StepInput =
             serde_json::from_str(r#"{"bodyHtml":"x","condition":"not_opened"}"#).unwrap();
         assert_eq!(input.condition, StepCondition::NotOpened);
-        assert!(serde_json::from_str::<StepInput>(r#"{"bodyHtml":"x","condition":"sometimes"}"#).is_err());
+        assert!(
+            serde_json::from_str::<StepInput>(r#"{"bodyHtml":"x","condition":"sometimes"}"#)
+                .is_err()
+        );
         let json = serde_json::to_value(StepCondition::Opened).unwrap();
         assert_eq!(json, "opened");
     }
@@ -1319,7 +1343,9 @@ mod test {
         assert!(range("2024-01-01", "2025-01-01", None).is_err());
         assert!(range("2026-01-01", "2026-01-02", Some("Mars/Olympus")).is_err());
         assert_eq!(
-            range("2026-01-01", "2026-01-02", Some("Asia/Kolkata")).unwrap().tz,
+            range("2026-01-01", "2026-01-02", Some("Asia/Kolkata"))
+                .unwrap()
+                .tz,
             chrono_tz::Asia::Kolkata
         );
     }
@@ -1341,7 +1367,12 @@ mod test {
         let dates: Vec<_> = stats.days.iter().map(|day| day.date).collect();
         assert_eq!(
             dates,
-            [date("2026-03-09"), date("2026-03-10"), date("2026-03-11"), date("2026-03-12")]
+            [
+                date("2026-03-09"),
+                date("2026-03-10"),
+                date("2026-03-11"),
+                date("2026-03-12")
+            ]
         );
         let sent: Vec<_> = stats.days.iter().map(|day| day.sent).collect();
         assert_eq!(sent, [0, 5, 0, 0]);

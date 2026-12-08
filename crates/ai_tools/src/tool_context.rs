@@ -709,10 +709,8 @@ pub type ToolCampaignService = campaign::domain::service::CampaignServiceImpl<
 >;
 
 /// Type alias for the campaign AI tool context.
-pub type ToolCampaignToolContext = campaign::inbound::toolset::CampaignToolContext<
-    ToolCampaignService,
-    ToolEntityAccessService,
->;
+pub type ToolCampaignToolContext =
+    campaign::inbound::toolset::CampaignToolContext<ToolCampaignService, ToolEntityAccessService>;
 
 /// Build the campaign tools over the database tools' service and access.
 pub fn build_campaign_tool_context(

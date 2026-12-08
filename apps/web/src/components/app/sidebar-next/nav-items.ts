@@ -33,6 +33,7 @@ import HousePlusIcon from '@icon/system/regular/house-plus.svg';
 import LightbulbIcon from '@icon/system/regular/lightbulb.svg';
 import ListChecksIcon from '@icon/system/regular/list-checks.svg';
 import PasswordIcon from '@icon/system/regular/lock.svg';
+import PaperPlaneIcon from '@icon/system/regular/paper-plane-tilt.svg';
 import PhoneCallIcon from '@icon/system/regular/phone-call.svg';
 import PlugIcon from '@icon/system/regular/plug.svg';
 import PulseIcon from '@icon/system/regular/pulse.svg';
@@ -242,6 +243,13 @@ export const SIDEBAR_NEXT_NAV_ITEMS = [
     href: '/scheduling',
     icon: CalendarCheckIcon,
     iconActive: CalendarCheckIcon,
+  },
+  {
+    id: 'campaigns',
+    label: 'Campaigns',
+    href: '/campaigns',
+    icon: PaperPlaneIcon,
+    iconActive: PaperPlaneIcon,
   },
   {
     id: 'external',

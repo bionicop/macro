@@ -58,7 +58,12 @@ pub async fn list<I: IdentityService, A: MacroAuthorizationService>(
     auth: MacroAuthorizationExtractor<A, UserOnly>,
     State(state): State<IdentityRouterState<I, A>>,
 ) -> Result<Json<Vec<SendingIdentity>>, CampaignError> {
-    Ok(Json(state.service.list(&auth.authorization.macro_user_id).await?))
+    Ok(Json(
+        state
+            .service
+            .list(&auth.authorization.macro_user_id)
+            .await?,
+    ))
 }
 
 /// Check SMTP or SendGrid credentials with the provider, then store them

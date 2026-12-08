@@ -28,7 +28,11 @@ impl<Inbox: InboxSend> MailOutbox<Inbox> {
 
 impl<Inbox: InboxSend> Outbox for MailOutbox<Inbox> {
     #[tracing::instrument(skip_all, fields(send_id = %email.send_id), err)]
-    async fn deliver(&self, mailbox: &Mailbox, email: &OutboundEmail) -> Result<Delivered, DeliveryError> {
+    async fn deliver(
+        &self,
+        mailbox: &Mailbox,
+        email: &OutboundEmail,
+    ) -> Result<Delivered, DeliveryError> {
         match mailbox {
             Mailbox::Inbox { link_id, owner } => self.inbox.send(*link_id, owner, email).await,
             Mailbox::Identity(credentials) => match credentials.identity.transport {

@@ -261,11 +261,10 @@ pub(crate) type DssCampaignIdentityService = campaign::domain::identities::Ident
     campaign::outbound::kms::KmsSecretCipher,
     DssCampaignOutbox,
 >;
-pub(crate) type DssCampaignIdentityState =
-    campaign::inbound::identity_router::IdentityRouterState<
-        DssCampaignIdentityService,
-        AuthorizationService,
-    >;
+pub(crate) type DssCampaignIdentityState = campaign::inbound::identity_router::IdentityRouterState<
+    DssCampaignIdentityService,
+    AuthorizationService,
+>;
 pub(crate) type DssCampaignPublicState =
     campaign::inbound::public_router::PublicRouterState<DssCampaignRepo>;
 pub(crate) type DssCampaignState = campaign::inbound::axum_router::CampaignRouterState<

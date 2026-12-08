@@ -2394,10 +2394,7 @@ pub async fn run() -> anyhow::Result<()> {
         }
     });
 
-    let trigger_classifier = config
-        .typesafe_api_key
-        .value()
-        .map(jev::outbound::SystemOneJev::typesafe)
+    let trigger_classifier = jev::outbound::SystemOneJev::from_env(config.typesafe_api_key.value())
         .transpose()
         .context("invalid TYPESAFE_API_KEY")?
         .map(|provider| Arc::new(jev::domain::JevClassifier::new(provider, recorder.clone())));

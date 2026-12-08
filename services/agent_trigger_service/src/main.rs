@@ -200,10 +200,7 @@ async fn run() -> anyhow::Result<()> {
         static_file::outbound::CdnStaticFileRepo::new(StaticFileServiceUrl::new()?.to_string()),
         recorder.clone(),
     );
-    let classifier = config
-        .typesafe_api_key
-        .value()
-        .map(SystemOneJev::typesafe)
+    let classifier = SystemOneJev::from_env(config.typesafe_api_key.value())
         .transpose()
         .context("invalid TYPESAFE_API_KEY")?
         .map(|provider| Arc::new(JevClassifier::new(provider, recorder)));

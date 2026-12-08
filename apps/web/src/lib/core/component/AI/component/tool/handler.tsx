@@ -56,6 +56,7 @@ import {
   deleteCallRecordHandler,
   updateCallRecordHandler,
 } from './CallRecordMutations';
+import { campaignToolHandlers } from './CampaignTools';
 import {
   applyCanvasEditsHandler,
   editCanvasHandler,
@@ -192,7 +193,6 @@ import {
   editSpreadsheetHandler,
   readSpreadsheetHandler,
 } from './Spreadsheet';
-import { campaignToolHandlers } from './CampaignTools';
 import { subagentHandler } from './Subagent';
 import { getTeamAvailabilityHandler } from './TeamAvailability';
 import { textEditorCodeExecutionHandler } from './TextEditorCodeExecution';

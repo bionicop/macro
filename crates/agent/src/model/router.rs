@@ -71,6 +71,9 @@ const OPENAI_PROVIDER: &str = "openai";
 const CEREBRAS_PROVIDER: &str = "cerebras";
 /// Cerebras inference endpoint (OpenAI-compatible Chat Completions API).
 const CEREBRAS_BASE_URL: &str = "https://api.cerebras.ai/v1";
+/// Provider segment the optional Lebrel router is registered under
+/// (OpenAI-compatible Chat Completions).
+const LEBREL_PROVIDER: &str = "lebrel";
 /// Provider segment Fireworks is registered under (OpenAI-compatible Chat
 /// Completions). Open-weight models on the in-memory Macro agent route here.
 const FIREWORKS_PROVIDER: &str = "fireworks";
@@ -455,14 +458,26 @@ impl ModelRouter {
                 WireProtocol::Gemini,
             ))
             .build()?;
-        ModelRouter::new(anthropic, openai)
+        let router = ModelRouter::new(anthropic, openai)
             .with_gemini_client(gemini)
             .with_openai_provider(CEREBRAS_PROVIDER, CEREBRAS_BASE_URL, &env.cerebras_api_key)?
             .with_openai_provider(
                 FIREWORKS_PROVIDER,
                 FIREWORKS_BASE_URL,
                 &env.firework_api_key,
-            )
+            )?;
+        // Optional OpenAI-compatible provider, set by `LEBREL_API_KEY` and
+        // `LEBREL_BASE_URL`. With `LEBREL_FORCE_MODEL` also set, every model id
+        // is served by it (see `route`).
+        match (
+            std::env::var("LEBREL_API_KEY"),
+            std::env::var("LEBREL_BASE_URL"),
+        ) {
+            (Ok(key), Ok(base)) if !key.trim().is_empty() && !base.trim().is_empty() => {
+                router.with_openai_provider(LEBREL_PROVIDER, base.trim(), key.trim())
+            }
+            _ => Ok(router),
+        }
     }
 
     /// The process-wide full router, built from the environment on first use.
@@ -588,6 +603,28 @@ impl<H: HttpClientExt + Clone + Default + std::fmt::Debug + 'static> ModelRouter
     /// [`AgentError::MalformedModel`] if the id has no `provider/` segment).
     pub(crate) fn route<'a>(&self, model: &'a str) -> Result<RoutedModel<'a, H>, AgentError> {
         let parsed = Model::try_from(model)?;
+
+        // `LEBREL_FORCE_MODEL` names the model id the Lebrel provider serves
+        // (for example `lebrel/deepseek-v4.1-flash-uncensored`). When set and the
+        // provider is registered, every request goes there whatever model the
+        // session asked for.
+        if let Ok(forced) = std::env::var("LEBREL_FORCE_MODEL") {
+            let forced = forced.trim().to_string();
+            if !forced.is_empty()
+                && let Some(client) = self.openai_compatible.get(LEBREL_PROVIDER)
+            {
+                let client = Arc::clone(client);
+                return Ok(RoutedModel::OpenAiChatCompletions(
+                    OpenAiChatCompletionsModel::new(
+                        Model {
+                            provider: std::borrow::Cow::Borrowed(LEBREL_PROVIDER),
+                            name: std::borrow::Cow::Owned(forced),
+                        },
+                        client,
+                    ),
+                ));
+            }
+        }
 
         if parsed.provider() == ANTHROPIC_PROVIDER {
             return Ok(RoutedModel::Anthropic(AnthropicModel::new(

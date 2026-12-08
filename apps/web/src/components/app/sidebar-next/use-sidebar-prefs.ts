@@ -10,6 +10,7 @@ export const DEFAULT_HIDDEN_IDS = [
   'reviews',
   'booking-links',
   'activity',
+  'campaigns',
 ] as const;
 
 export type SidebarPrefs = {

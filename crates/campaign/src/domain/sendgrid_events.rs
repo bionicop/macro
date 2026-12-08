@@ -73,11 +73,15 @@ impl EventKey {
         if (now - signed_at).abs() > REPLAY_WINDOW {
             return Err(Rejected::Timestamp);
         }
-        let der = STANDARD.decode(signature).map_err(|_| Rejected::Signature)?;
+        let der = STANDARD
+            .decode(signature)
+            .map_err(|_| Rejected::Signature)?;
         let signature = Signature::from_der(&der).map_err(|_| Rejected::Signature)?;
         let mut signed = timestamp.as_bytes().to_vec();
         signed.extend_from_slice(body);
-        self.0.verify(&signed, &signature).map_err(|_| Rejected::Signature)
+        self.0
+            .verify(&signed, &signature)
+            .map_err(|_| Rejected::Signature)
     }
 }
 
@@ -129,8 +133,8 @@ fn parse_one(item: &Value) -> Option<SendEvent> {
 #[cfg(test)]
 mod test {
     use super::*;
-    use p256::ecdsa::signature::Signer;
     use p256::ecdsa::SigningKey;
+    use p256::ecdsa::signature::Signer;
     use p256::pkcs8::EncodePublicKey;
 
     fn keys() -> (SigningKey, EventKey) {
@@ -154,7 +158,10 @@ mod test {
         let timestamp = now.timestamp().to_string();
         let body = br#"[{"event":"bounce"}]"#;
         let signature = sign(&signing, &timestamp, body);
-        assert_eq!(key.verify(Some(&signature), Some(&timestamp), body, now), Ok(()));
+        assert_eq!(
+            key.verify(Some(&signature), Some(&timestamp), body, now),
+            Ok(())
+        );
     }
 
     #[test]
@@ -212,7 +219,10 @@ mod test {
             {"event":"dropped","sg_event_id":"i","campaign_send_id":"not-a-uuid"}
         ]);
         let events = parse(body.to_string().as_bytes()).unwrap();
-        let kinds: Vec<(&str, Outcome)> = events.iter().map(|e| (e.event_id.as_str(), e.outcome)).collect();
+        let kinds: Vec<(&str, Outcome)> = events
+            .iter()
+            .map(|e| (e.event_id.as_str(), e.outcome))
+            .collect();
         assert_eq!(
             kinds,
             vec![

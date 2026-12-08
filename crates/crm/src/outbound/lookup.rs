@@ -121,8 +121,10 @@ impl campaign::domain::ports::ContactDirectory for PgCampaignContacts {
         &self,
         team_id: Uuid,
         contacts: &[Uuid],
-    ) -> Result<std::collections::HashMap<Uuid, campaign::domain::models::ContactAddress>, Self::Error>
-    {
+    ) -> Result<
+        std::collections::HashMap<Uuid, campaign::domain::models::ContactAddress>,
+        Self::Error,
+    > {
         Ok(sqlx::query!(
             r#"
             SELECT ct.id, ct.email AS "email!", NULLIF(ct.name, '') AS name

@@ -150,7 +150,8 @@ const MACRO_TOOLS: Record<MacroToolName, Wording | null> = {
   CreateAgentSession: (whose) => `start an agent session with ${whose} access`,
   ManageAgentSession: (whose) => `manage ${whose} agent sessions`,
   ReadAgentSessionSharing: (whose) => `read ${whose} session sharing`,
-  RemoveCampaignRecipients: (whose) => `remove recipients from ${whose} campaigns`,
+  RemoveCampaignRecipients: (whose) =>
+    `remove recipients from ${whose} campaigns`,
   ReadTimeEntries: (whose) => `read time logged on ${whose} tasks`,
   UpdateAgentSessionSharing: (whose) => `change ${whose} session sharing`,
   ReadAgentSession: (whose) => `read ${whose} agent sessions`,

@@ -622,10 +622,7 @@ where
     // process meters (agent targets are funded by the harness); both are off
     // without a TypeSafe key. Counted usage asks the authentication service to
     // settle the payer, as every other host does.
-    let typesafe = config
-        .typesafe_api_key
-        .value()
-        .map(SystemOneJev::typesafe)
+    let typesafe = SystemOneJev::from_env(config.typesafe_api_key.value())
         .transpose()
         .context("invalid TYPESAFE_API_KEY")?;
     let conditions_enabled = typesafe.is_some();

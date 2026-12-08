@@ -21,9 +21,7 @@ use mail_builder::headers::raw::Raw;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{
-    AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
-};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
@@ -58,7 +56,8 @@ impl SmtpSender {
     /// Verify servers against the Mozilla roots, like Macro's other outbound
     /// TLS clients.
     pub fn new() -> Self {
-        let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let roots =
+            rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let config = rustls::ClientConfig::builder_with_provider(
             rustls::crypto::aws_lc_rs::default_provider().into(),
         )
@@ -89,8 +88,12 @@ impl SmtpSender {
         let to = envelope_address(&email.to_email)?;
         let message = mime(identity, email)?;
         let mut session = self.open(credentials).await?;
-        session.expect(&format!("MAIL FROM:<{from}>\r\n"), &[250]).await?;
-        session.expect(&format!("RCPT TO:<{to}>\r\n"), &[250, 251]).await?;
+        session
+            .expect(&format!("MAIL FROM:<{from}>\r\n"), &[250])
+            .await?;
+        session
+            .expect(&format!("RCPT TO:<{to}>\r\n"), &[250, 251])
+            .await?;
         session.expect("DATA\r\n", &[354]).await?;
         session.data(&message).await?;
         session.quit().await;
@@ -107,10 +110,14 @@ impl SmtpSender {
             identity.smtp_port,
             identity.username.as_deref(),
         ) else {
-            return Err(DeliveryError::Rejected("SMTP identity is incomplete".into()));
+            return Err(DeliveryError::Rejected(
+                "SMTP identity is incomplete".into(),
+            ));
         };
         let address = resolve(host, port).await?;
-        let tcp = step(TcpStream::connect(address)).await?.map_err(io_transient)?;
+        let tcp = step(TcpStream::connect(address))
+            .await?
+            .map_err(io_transient)?;
         let helo = identity
             .from_email
             .rsplit_once('@')
@@ -125,7 +132,10 @@ impl SmtpSender {
             let mut session = Session::new(Box::new(tcp));
             session.reply(&[220]).await?;
             let capabilities = session.ehlo(&helo).await?;
-            if !capabilities.iter().any(|line| line.eq_ignore_ascii_case("STARTTLS")) {
+            if !capabilities
+                .iter()
+                .any(|line| line.eq_ignore_ascii_case("STARTTLS"))
+            {
                 return Err(DeliveryError::Rejected(
                     "SMTP server does not offer STARTTLS".into(),
                 ));
@@ -138,11 +148,17 @@ impl SmtpSender {
             session.ehlo(&helo).await?;
             session
         };
-        session.authenticate(username, credentials.secret.expose()).await?;
+        session
+            .authenticate(username, credentials.secret.expose())
+            .await?;
         Ok(session)
     }
 
-    async fn tls<S: Io + 'static>(&self, host: &str, stream: S) -> Result<Box<dyn Io>, DeliveryError> {
+    async fn tls<S: Io + 'static>(
+        &self,
+        host: &str,
+        stream: S,
+    ) -> Result<Box<dyn Io>, DeliveryError> {
         let name = ServerName::try_from(host.to_string())
             .map_err(|_| DeliveryError::Rejected("SMTP host is not a valid name".into()))?;
         let tls = step(self.tls.connect(name, stream))
@@ -189,7 +205,9 @@ impl Session {
             let wait = if self.sent_data { DATA_STEP } else { STEP };
             let result = timeout(
                 wait,
-                (&mut self.stream).take(MAX_LINE as u64).read_until(b'\n', &mut line),
+                (&mut self.stream)
+                    .take(MAX_LINE as u64)
+                    .read_until(b'\n', &mut line),
             )
             .await;
             let read = match result {
@@ -261,7 +279,10 @@ impl Session {
     /// wrong password fails verification instead of retrying.
     async fn authenticate(&mut self, username: &str, password: &str) -> Result<(), DeliveryError> {
         let plain = Zeroizing::new(format!("\0{username}\0{password}"));
-        let command = Zeroizing::new(format!("AUTH PLAIN {}\r\n", STANDARD.encode(plain.as_bytes())));
+        let command = Zeroizing::new(format!(
+            "AUTH PLAIN {}\r\n",
+            STANDARD.encode(plain.as_bytes())
+        ));
         self.write(command.as_bytes()).await?;
         let reply = self.read().await?;
         match reply.code {
@@ -394,16 +415,24 @@ fn envelope_address(address: &str) -> Result<&str, DeliveryError> {
     if valid {
         Ok(address)
     } else {
-        Err(DeliveryError::Rejected(format!("Invalid address: {address}")))
+        Err(DeliveryError::Rejected(format!(
+            "Invalid address: {address}"
+        )))
     }
 }
 
 fn bare_id(id: &str) -> String {
-    id.trim().trim_start_matches('<').trim_end_matches('>').to_string()
+    id.trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .to_string()
 }
 
 /// The RFC 5322 message, with one-click unsubscribe (RFC 8058) when set.
-pub(crate) fn mime(identity: &SendingIdentity, email: &OutboundEmail) -> Result<Vec<u8>, DeliveryError> {
+pub(crate) fn mime(
+    identity: &SendingIdentity,
+    email: &OutboundEmail,
+) -> Result<Vec<u8>, DeliveryError> {
     let from = Address::new_address(identity.from_name.clone(), identity.from_email.clone());
     let to = Address::new_address(email.to_name.clone(), email.to_email.clone());
     let mut builder = MessageBuilder::new()
@@ -423,7 +452,10 @@ pub(crate) fn mime(identity: &SendingIdentity, email: &OutboundEmail) -> Result<
     if let Some(url) = &email.unsubscribe_url {
         builder = builder
             .header("List-Unsubscribe", Raw::new(format!("<{url}>")))
-            .header("List-Unsubscribe-Post", Raw::new("List-Unsubscribe=One-Click"));
+            .header(
+                "List-Unsubscribe-Post",
+                Raw::new("List-Unsubscribe=One-Click"),
+            );
     }
     builder
         .write_to_vec()

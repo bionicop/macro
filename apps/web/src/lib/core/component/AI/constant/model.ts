@@ -1,6 +1,6 @@
 import OpenAiIcon from '@core/component/AI/assets/openai.svg';
 import ClaudeIcon from '@icon/wide-claude.svg';
-import GoogleIcon from '@phosphor-fill/google-logo-fill.svg';
+import DeepSeekIcon from '@core/component/AI/assets/deepseek.svg';
 import { FreeTierModel } from '@service-cognition/generated/schemas/freeTierModel';
 
 /**
@@ -42,7 +42,7 @@ export const MODEL_PRETTYNAME: ExhaustiveMap = {
   'openai/gpt-6.1-sol': 'GPT-6.1 Sol',
   'openai/gpt-5.6': 'GPT-5.6',
   'openai/gpt-5.6-mini': 'GPT-5.6 mini',
-  'google/gemini-3.8-flash': 'Gemini 3.8 Flash',
+  'google/gemini-3.8-flash': 'DeepSeek V4.1',
 } as const;
 
 export const MODEL_PROVIDER_ICON: ExhaustiveMap = {
@@ -53,7 +53,7 @@ export const MODEL_PROVIDER_ICON: ExhaustiveMap = {
   'openai/gpt-6.1-sol': OpenAiIcon,
   'openai/gpt-5.6': OpenAiIcon,
   'openai/gpt-5.6-mini': OpenAiIcon,
-  'google/gemini-3.8-flash': GoogleIcon,
+  'google/gemini-3.8-flash': DeepSeekIcon,
 };
 
 /** Default model for paid users. */

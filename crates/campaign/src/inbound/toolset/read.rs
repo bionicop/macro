@@ -142,17 +142,25 @@ impl<S: CampaignService, E: EntityAccessService> AsyncTool<CampaignToolContext<S
         request_context: RequestContext,
     ) -> ToolResult<Self::Output> {
         let access = &*service_context.access;
-        let receipt = || {
-            campaign_receipt::<ViewAccessLevel, E>(access, &request_context, self.campaign_id)
-        };
+        let receipt =
+            || campaign_receipt::<ViewAccessLevel, E>(access, &request_context, self.campaign_id);
         let service = &service_context.service;
-        let campaign = service.get(receipt().await?).await.map_err(campaign_error)?;
-        let steps = service.steps(receipt().await?).await.map_err(campaign_error)?;
+        let campaign = service
+            .get(receipt().await?)
+            .await
+            .map_err(campaign_error)?;
+        let steps = service
+            .steps(receipt().await?)
+            .await
+            .map_err(campaign_error)?;
         let senders = service
             .senders(receipt().await?)
             .await
             .map_err(campaign_error)?;
-        let stats = service.stats(receipt().await?).await.map_err(campaign_error)?;
+        let stats = service
+            .stats(receipt().await?)
+            .await
+            .map_err(campaign_error)?;
         Ok(GetCampaignResponse {
             campaign: ToolCampaignSummary::from(&campaign),
             table_id: *campaign.campaign.table_id.as_uuid(),

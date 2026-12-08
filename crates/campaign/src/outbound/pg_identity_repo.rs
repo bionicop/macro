@@ -94,7 +94,10 @@ impl<Database: Send + Sync + 'static> IdentityRepo for PgCampaignRepo<Database> 
     }
 
     #[tracing::instrument(skip_all, fields(identity_id = %stored.identity.id), err)]
-    async fn upsert_identity(&self, stored: &StoredIdentity) -> Result<StoredIdentity, Self::Error> {
+    async fn upsert_identity(
+        &self,
+        stored: &StoredIdentity,
+    ) -> Result<StoredIdentity, Self::Error> {
         let identity = &stored.identity;
         // Replacing a mailbox's login restarts its IMAP reply cursor.
         sqlx::query_as!(
