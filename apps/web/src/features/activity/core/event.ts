@@ -7,6 +7,8 @@ export type ActivityAction =
   | { kind: 'deleted' }
   | { kind: 'messaged' }
   | { kind: 'email-sent' }
+  /** A campaign started, or resumed, sending. */
+  | { kind: 'launched' }
   | { kind: 'call-started' }
   /** Someone answered a form; attributed to the respondent when signed in. */
   | { kind: 'responded' }
@@ -40,6 +42,7 @@ export type ActivityEntityType =
   | 'user'
   | 'database'
   | 'form'
+  | 'campaign'
   | { kind: 'unsupported'; raw: string };
 
 export type ActivityEvent = {
@@ -79,7 +82,8 @@ export type PropertyEntityType =
 export type ActivityDisplayEntityType =
   | PropertyEntityType
   | 'DATABASE'
-  | 'FORM';
+  | 'FORM'
+  | 'CAMPAIGN';
 
 export function toDisplayEntityType(
   entityType: ActivityEntityType
@@ -95,5 +99,6 @@ export function toDisplayEntityType(
     .with('user', () => 'USER' as const)
     .with('database', () => 'DATABASE' as const)
     .with('form', () => 'FORM' as const)
+    .with('campaign', () => 'CAMPAIGN' as const)
     .exhaustive();
 }

@@ -43,6 +43,7 @@ export function describeAction(action: ActivityAction, count = 1): string {
       .with({ kind: 'deleted' }, () => 'deleted this')
       .with({ kind: 'messaged' }, () => 'sent a message')
       .with({ kind: 'email-sent' }, () => 'sent an email')
+      .with({ kind: 'launched' }, () => 'launched this')
       .with({ kind: 'property-changed' }, () => 'changed a property')
       .with({ kind: 'participant-added' }, () => 'added a participant')
       .with({ kind: 'participant-removed' }, () => 'removed a participant')
@@ -64,6 +65,7 @@ export function describeAction(action: ActivityAction, count = 1): string {
     .with({ kind: 'deleted' }, () => `deleted this ${count} times`)
     .with({ kind: 'messaged' }, () => `sent ${count} messages`)
     .with({ kind: 'email-sent' }, () => `sent ${count} emails`)
+    .with({ kind: 'launched' }, () => `launched this ${count} times`)
     .with({ kind: 'property-changed' }, () => `made ${count} property changes`)
     .with({ kind: 'participant-added' }, () => `added ${count} participants`)
     .with(
@@ -118,6 +120,7 @@ export function describeActionForEntity(action: ActivityAction): {
       verb: 'sent an email',
       connector: 'in',
     }))
+    .with({ kind: 'launched' }, () => ({ verb: 'launched' }))
     .with({ kind: 'property-changed' }, () => ({
       verb: 'changed a property',
       connector: 'on',

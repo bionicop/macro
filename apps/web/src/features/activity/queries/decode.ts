@@ -14,13 +14,20 @@ import type {
 export function decodeActivityEvent(
   fragment: ActivityEventFieldsFragment
 ): ActivityEvent {
+  const entityType = decodeEntityType(fragment.entityType);
+  const action = decodeAction(fragment.action);
   return {
     id: fragment.id,
     actorId: fragment.actorId,
     entityId: fragment.entityId,
-    entityType: decodeEntityType(fragment.entityType),
+    entityType,
     occurredAt: fragment.occurredAt,
-    action: decodeAction(fragment.action),
+    // The server stores a campaign launch as its "sent" action; it reads as
+    // a launch, not a single email.
+    action:
+      entityType === 'campaign' && action.kind === 'email-sent'
+        ? { kind: 'launched' as const }
+        : action,
   };
 }
 
@@ -54,6 +61,7 @@ export function decodeEntityType(
     .with('USER', () => 'user' as const)
     .with('DATABASE', () => 'database' as const)
     .with('FORM', () => 'form' as const)
+    .with('CAMPAIGN', () => 'campaign' as const)
     .otherwise((raw) => ({ kind: 'unsupported' as const, raw }));
 }
 

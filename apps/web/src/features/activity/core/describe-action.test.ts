@@ -13,6 +13,7 @@ const DESCRIBE_CASES: Array<[ActivityAction, string]> = [
   [{ kind: 'deleted' }, 'deleted this'],
   [{ kind: 'messaged' }, 'sent a message'],
   [{ kind: 'email-sent' }, 'sent an email'],
+  [{ kind: 'launched' }, 'launched this'],
   [
     { kind: 'property-changed', property: 'prop-1', from: null, to: 'Done' },
     'changed a property',
@@ -99,6 +100,7 @@ describe('describeAction', () => {
     [{ kind: 'deleted' }, 'deleted this 5 times'],
     [{ kind: 'messaged' }, 'sent 5 messages'],
     [{ kind: 'email-sent' }, 'sent 5 emails'],
+    [{ kind: 'launched' }, 'launched this 5 times'],
     [
       { kind: 'property-changed', property: 'prop-1', from: null, to: 'Done' },
       'made 5 property changes',

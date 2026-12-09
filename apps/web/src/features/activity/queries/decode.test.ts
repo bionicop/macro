@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { decodeActivityEvent } from './decode';
 import {
   callStartedEvent,
+  campaignCreatedEvent,
+  campaignLaunchedEvent,
   createdEvent,
   databaseCreatedEvent,
   deletedEvent,
@@ -71,6 +73,21 @@ describe('decodeActivityEvent', () => {
     expect(decodeActivityEvent(databaseCreatedEvent).entityType).toBe(
       'database'
     );
+  });
+
+  it('reads a campaign as a campaign, and its send as a launch', () => {
+    expect(decodeActivityEvent(campaignCreatedEvent)).toMatchObject({
+      entityType: 'campaign',
+      action: { kind: 'created' },
+    });
+    expect(decodeActivityEvent(campaignLaunchedEvent)).toMatchObject({
+      entityType: 'campaign',
+      action: { kind: 'launched' },
+    });
+    // A thread's send is still an email.
+    expect(decodeActivityEvent(sentEvent).action).toEqual({
+      kind: 'email-sent',
+    });
   });
 
   it('keeps the unknown-action tag so describeAction can humanize it', () => {

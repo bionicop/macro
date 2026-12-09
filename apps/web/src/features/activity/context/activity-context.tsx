@@ -1,6 +1,8 @@
+import { useCampaignsQuery } from '@app/features/campaigns/queries';
 import { EntityIcon as CoreEntityIcon } from '@core/component/EntityIcon';
 import { useUserId } from '@core/context/user';
 import { tryMacroId, useDisplayName } from '@core/user';
+import PaperPlaneTiltIcon from '@icon/system/regular/paper-plane-tilt.svg';
 import { useAllProperties } from '@property/editor/hooks/useAllProperties';
 import { usePropertyEntityDisplay } from '@property/hooks';
 import type { PropertyDefinitionDomain } from '@property/types';
@@ -107,6 +109,10 @@ function appActivityContext(): ActivityContext {
   let databases: DatabasesQuery | undefined;
   const databasesQuery = () =>
     (databases ??= runWithOwner(owner, useDatabasesQuery));
+  // Campaign names come from the caller's campaign list, made the same way.
+  let campaigns: CampaignsQuery | undefined;
+  const campaignsQuery = () =>
+    (campaigns ??= runWithOwner(owner, useCampaignsQuery));
   return {
     graphql: () => getGraphqlSoupClient(),
     currentUserId: () => userId() ?? '',
@@ -131,6 +137,9 @@ function appActivityContext(): ActivityContext {
         return databaseEntityDisplay(entityId, databasesQuery);
       }
       if (type === 'FORM') return formEntityDisplay(entityId);
+      if (type === 'CAMPAIGN') {
+        return campaignEntityDisplay(entityId, campaignsQuery);
+      }
       return usePropertyEntityDisplay(entityId, () => type);
     },
     propertyDefinition: (propertyId) => {
@@ -181,3 +190,35 @@ function databaseEntityDisplay(
     linkParams: () => undefined,
   };
 }
+
+type CampaignsQuery = ReturnType<typeof useCampaignsQuery>;
+
+/**
+ * A campaign's name from the caller's campaign list. Campaigns are not
+ * document blocks, so the row shows a plain chip and opens the campaign in
+ * the Campaigns view (`openEntityInSplit`).
+ */
+function campaignEntityDisplay(
+  entityId: Accessor<string>,
+  campaignsQuery: () => CampaignsQuery | undefined
+): EntityDisplay {
+  const isLoading = () => campaignsQuery()?.isPending ?? true;
+  return {
+    name: () => {
+      const list = campaignsQuery();
+      if (!list || list.isPending) return 'Loading...';
+      const id = entityId();
+      const listed = list.isSuccess
+        ? list.data.find((campaign) => campaign.id === id)
+        : undefined;
+      return listed?.name ?? 'Campaign unavailable';
+    },
+    icon: () => <PaperPlaneTiltIcon class="size-3.5 shrink-0 text-ink-muted" />,
+    isLoading,
+    blockOrFileType: () => CAMPAIGN_BLOCK,
+    linkParams: () => undefined,
+  };
+}
+
+/** The open target activity hands its host for a campaign row. */
+export const CAMPAIGN_BLOCK = 'campaign';

@@ -1,7 +1,10 @@
 import { StaticMarkdown } from '@core/component/LexicalMarkdown/component/core/StaticMarkdown';
 import { unifiedListMarkdownTheme } from '@core/component/LexicalMarkdown/theme';
 import { Show } from 'solid-js';
-import type { EntityDisplay } from '../context/activity-context';
+import {
+  CAMPAIGN_BLOCK,
+  type EntityDisplay,
+} from '../context/activity-context';
 
 /**
  * An activity row's entity reference rendered as a real document mention —
@@ -19,7 +22,8 @@ export function EntityMention(props: {
 }) {
   const mentionMarkdown = () => {
     const blockName = props.display.blockOrFileType();
-    if (!blockName) return undefined;
+    // Campaigns have no document block to mention; they use the chip.
+    if (!blockName || blockName === CAMPAIGN_BLOCK) return undefined;
     return `<m-document-mention>${JSON.stringify({
       documentId: props.entityId,
       documentName: props.display.name(),

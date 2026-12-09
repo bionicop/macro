@@ -114,6 +114,22 @@ export const unknownActionEvent: ActivityEventFieldsFragment = {
   },
 };
 
+export const campaignLaunchedEvent: ActivityEventFieldsFragment = {
+  ...BASE,
+  id: 'evt-20',
+  entityType: 'CAMPAIGN',
+  entityId: 'campaign-1',
+  action: { __typename: 'GraphqlActivitySent' },
+};
+
+export const campaignCreatedEvent: ActivityEventFieldsFragment = {
+  ...BASE,
+  id: 'evt-21',
+  entityType: 'CAMPAIGN',
+  entityId: 'campaign-1',
+  action: { __typename: 'GraphqlActivityCreated' },
+};
+
 export const unsupportedEntityEvent: ActivityEventFieldsFragment = {
   ...BASE,
   id: 'evt-12',

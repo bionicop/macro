@@ -1,8 +1,12 @@
+import { campaignHostedContent } from '@app/features/campaigns/campaign-hosted-content';
 import { projectRouteId } from '@app/features/projects/core/route';
 import { globalSplitManager } from '@app/signal/splitLayout';
 import { openDocument } from '@core/component/LexicalMarkdown/component/core/BlockLink';
 import { toast } from '@core/component/Toast/Toast';
-import type { OpenEntityTarget } from './context/activity-context';
+import {
+  CAMPAIGN_BLOCK,
+  type OpenEntityTarget,
+} from './context/activity-context';
 
 /** The app's `onOpen` for activity rows: open the entity in the split layout. */
 export function openEntityInSplit({
@@ -23,6 +27,12 @@ export function openEntityInSplit({
       },
       { preferNewSplit: newSplit }
     );
+    return;
+  }
+  if (block === CAMPAIGN_BLOCK) {
+    globalSplitManager()?.openWithSplit(campaignHostedContent(id), {
+      preferNewSplit: newSplit,
+    });
     return;
   }
   const result = openDocument(block, id, params, newSplit);

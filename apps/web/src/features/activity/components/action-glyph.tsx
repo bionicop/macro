@@ -23,6 +23,7 @@ const GLYPHS = {
   deleted: Trash,
   messaged: ChatCircle,
   'email-sent': PaperPlaneTilt,
+  launched: PaperPlaneTilt,
   'property-changed': SlidersHorizontal,
   'participant-added': UserPlus,
   'participant-removed': UserMinus,
