@@ -47,6 +47,7 @@ export {
   useSaveCampaignSteps,
   useSendCampaignTest,
   useSendgridQuery,
+  useSendReplyDraft,
   useTrashCampaign,
   useUpdateCampaignSettings,
   useUpdateReplyDraft,

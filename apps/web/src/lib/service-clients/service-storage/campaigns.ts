@@ -414,6 +414,11 @@ export const campaignsClient = {
       method: 'PUT',
       ...json(patch),
     }),
+  /** Sends a ready draft as a reply in the same thread. Responds 204. */
+  sendReplyDraft: (id: string, draftId: string) =>
+    dssFetch(`/campaigns/${id}/reply-drafts/${draftId}/send`, {
+      method: 'POST',
+    }),
   listIdentities: () =>
     dssFetch<CampaignSendingIdentity[]>('/campaigns/identities', {
       method: 'GET',

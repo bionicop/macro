@@ -4,6 +4,7 @@ import { Button, cn, Tooltip } from '@ui';
 import { createMemo, For, type JSX, Show } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { Card } from '../components/card';
+import { ReplyDrafts } from '../components/reply-drafts';
 import { Meter } from '../components/sparkline';
 import { TemplateText } from '../components/template-text';
 import { formatCount, formatShare, STATUS, stepTitle } from '../core/format';
@@ -182,6 +183,7 @@ export function CampaignOverview(props: {
 
         <div class="grid min-w-0 grid-cols-1 items-start gap-4 @4xl/overview:grid-cols-[minmax(0,1fr)_20rem]">
           <div class="flex min-w-0 flex-col gap-4">
+            <ReplyDrafts campaignId={props.campaignId} />
             <Card
               title="Emails"
               description="Each email of the sequence and how it is doing"

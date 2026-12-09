@@ -339,6 +339,18 @@ export function useUpdateReplyDraft() {
   }));
 }
 
+/** Sends a reviewed draft. A failure leaves it ready to try again. */
+export function useSendReplyDraft() {
+  return useMutation(() => ({
+    mutationFn: (input: { id: string; draftId: string }) =>
+      throwOnErr(() => campaignsClient.sendReplyDraft(input.id, input.draftId)),
+    onSettled: (_data, _error, input) =>
+      queryClient.invalidateQueries({
+        queryKey: campaignKeys.replyDrafts(input.id).queryKey,
+      }),
+  }));
+}
+
 /* ------------------------------ cache helpers ----------------------------- */
 
 type Rollback = { rollback: () => void };
