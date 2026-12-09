@@ -7004,6 +7004,7 @@ dependencies = [
  "access_requests",
  "account_manager",
  "activity",
+ "agent",
  "agent_changes",
  "agent_correlation",
  "agent_session",

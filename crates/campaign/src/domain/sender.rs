@@ -8,17 +8,19 @@ use super::links::{LinkAction, SignedLinks};
 use super::models::{
     Campaign, CampaignError, CampaignStatus, DeliveryError, DueRecipient, FirstSend,
     MAX_SEND_ATTEMPTS, Mailbox, OutboundEmail, RecipientUpdate, ReplyDraftRequest, ReplyDraftText,
-    Reservation, SendRecord, SendStatus, SenderMailbox, SenderUsage, Step,
+    Reservation, SendRecord, SendStatus, SenderMailbox, SenderUsage, Step, TestSend,
+    TestSendOutcome, TestSent,
 };
 use super::ports::{
-    ContactDirectory, IdentityRepo, Outbox, ReplyDrafter, SecretCipher, SenderRepo,
+    BoxFuture, ContactDirectory, IdentityRepo, Outbox, ReplyDrafter, SecretCipher, SenderRepo,
+    TestSender,
 };
 use super::schedule::{SendWindow, parse_zone};
-use super::service::{CampaignServiceImpl, storage};
+use super::service::{CampaignServiceImpl, row_contact, storage};
 use super::template::{self, MergeFields};
 use chrono::{DateTime, Duration, Utc};
 use databases::domain::models::{ColumnDetail, ColumnId, RowId};
-use databases::domain::storage::DatabaseStorageService;
+use databases::domain::storage::{DatabaseStorageService, StorageRowsQuery};
 use entity_access::domain::ports::{AccessibleCampaigns, EntityAccessService};
 use macro_event_broker::MacroEventBroker;
 use macro_user_id::user_id::MacroUserIdStr;
@@ -263,6 +265,9 @@ where
         if let Err(error) = self.draft_replies().await {
             tracing::warn!(error = ?error, "reply drafting pass failed");
         }
+        if let Err(error) = self.sync_provider_activity().await {
+            tracing::warn!(error = ?error, "SendGrid activity sync failed");
+        }
         let ids = self.repo().active_campaigns().await.map_err(storage)?;
         for campaign in self.repo().get_many(&ids).await.map_err(storage)? {
             let first_delay = self
@@ -280,6 +285,56 @@ where
                 .complete_if_done(campaign.id)
                 .await
                 .map_err(storage)?;
+        }
+        Ok(())
+    }
+
+    /// Pull delivered, opened, clicked and not-delivered states of recent
+    /// SendGrid sends from SendGrid's Email Activity. At most every ten
+    /// minutes: the API allows 6 requests a minute and keeps a few days.
+    async fn sync_provider_activity(&self) -> Result<(), CampaignError> {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        static LAST: AtomicI64 = AtomicI64::new(0);
+        let now = Utc::now();
+        if now.timestamp() - LAST.load(Ordering::Relaxed) < 600 {
+            return Ok(());
+        }
+        LAST.store(now.timestamp(), Ordering::Relaxed);
+        let since = now - Duration::days(3);
+        let senders = self
+            .repo()
+            .recent_sendgrid_identities(since)
+            .await
+            .map_err(storage)?;
+        for (identity_id, owner) in senders {
+            let Some(credentials) = self.identities.credentials(&owner, identity_id).await? else {
+                continue;
+            };
+            let activity = match self
+                .identities
+                .outbox
+                .sendgrid_activity(
+                    &credentials.secret,
+                    &credentials.identity.from_email,
+                    since,
+                )
+                .await
+            {
+                Ok(activity) => activity,
+                Err(error) => {
+                    tracing::warn!(%identity_id, error = ?error, "SendGrid activity unavailable");
+                    continue;
+                }
+            };
+            if activity.is_empty() {
+                continue;
+            }
+            let matched = self
+                .repo()
+                .apply_provider_activity(&activity)
+                .await
+                .map_err(storage)?;
+            tracing::info!(%identity_id, messages = activity.len(), matched, "SendGrid activity synced");
         }
         Ok(())
     }
@@ -499,6 +554,190 @@ where
         Ok((subject, html, text, unsubscribe))
     }
 
+    /// Mail the campaign's emails, rendered with one recipient row's fields,
+    /// to `request.to_email`, each subject marked "[TEST]". Nothing is
+    /// reserved or recorded, no one is enrolled, and the mail carries no open
+    /// pixel or unsubscribe header. The same pre-send checks as a real send
+    /// apply, so a test that would be blocked is refused here too.
+    #[tracing::instrument(skip(self, request, to), fields(campaign_id = %campaign.id), err)]
+    pub async fn test_send(
+        &self,
+        campaign: &Campaign,
+        request: &TestSend,
+        to: &str,
+    ) -> Result<TestSendOutcome, CampaignError> {
+        let to = to.trim();
+        if !gate::valid_address(to) {
+            return Err(CampaignError::Invalid(
+                "Enter one email address to send the test to",
+            ));
+        }
+        if campaign.trashed_at.is_some() {
+            return Err(CampaignError::NotFound);
+        }
+        let steps = self.repo().steps(campaign.id).await.map_err(storage)?;
+        let chosen: Vec<Step> = steps
+            .iter()
+            .filter(|step| request.step_id.is_none_or(|id| step.id == id))
+            .cloned()
+            .collect();
+        if chosen.is_empty() {
+            return Err(CampaignError::Invalid(if steps.is_empty() {
+                "Write the campaign's first email before sending a test"
+            } else {
+                "That email is not in the campaign"
+            }));
+        }
+        let table = self.campaigns.recipient_table(campaign).await?;
+        let page = self
+            .campaigns
+            .databases
+            .storage_rows(
+                campaign.database_id,
+                campaign.table_id,
+                StorageRowsQuery {
+                    row_ids: request.row_id.map(|id| vec![id]),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let row = match request.row_id {
+            Some(id) => Some(
+                page.rows
+                    .into_iter()
+                    .find(|row| row.row_id == id)
+                    .ok_or(CampaignError::Invalid(
+                        "That recipient row is not in the campaign",
+                    ))?,
+            ),
+            None => page.rows.into_iter().next(),
+        };
+        let Some(row) = row else {
+            return Err(CampaignError::Invalid(
+                "Add at least one recipient so the test can fill in their details",
+            ));
+        };
+        let sample = match row_contact(&row, campaign.primary_column_id) {
+            Some(contact) => self
+                .campaigns
+                .contacts
+                .contact_addresses(campaign.team_id, &[contact])
+                .await
+                .map_err(storage)?
+                .remove(&contact),
+            None => None,
+        };
+        // Tests never carry the open pixel.
+        let mut quiet = campaign.clone();
+        quiet.settings.track_opens = false;
+        let now = Utc::now();
+        let mut batch = Batch {
+            campaign: &quiet,
+            steps: &steps,
+            window: SendWindow::from_settings(&campaign.settings)?,
+            columns: table
+                .columns
+                .iter()
+                .map(|column| (column.column.id, column))
+                .collect(),
+            cells: HashMap::from([(row.row_id, row.cells.clone())]),
+            usage: self
+                .repo()
+                .sender_usage(campaign.id, now - Duration::days(1))
+                .await
+                .map_err(storage)?,
+            mailboxes: HashMap::new(),
+        };
+        let mut mailbox = None;
+        for index in 0..batch.usage.len() {
+            if let Some(found) = self.mailbox(&mut batch, index).await? {
+                mailbox = Some(found);
+                break;
+            }
+        }
+        let Some(mailbox) = mailbox else {
+            return Err(CampaignError::Invalid(
+                "Add a connected mailbox or sending identity to the campaign before sending a test",
+            ));
+        };
+        let recipient = DueRecipient {
+            campaign_id: campaign.id,
+            row_id: row.row_id,
+            email: sample
+                .as_ref()
+                .map_or_else(|| to.to_string(), |address| address.email.clone()),
+            name: sample.as_ref().and_then(|address| address.name.clone()),
+            time_zone: None,
+            position: 0,
+            send_attempts: 0,
+            first: None,
+            opened_earlier: false,
+        };
+        let opening = steps.first().map(|step| step.id);
+        let mut sent = Vec::with_capacity(chosen.len());
+        for step in &chosen {
+            let send_id = macro_uuid::generate_uuid_v7();
+            let (subject, body_html, body_text, _) =
+                self.render(&batch, &recipient, step, send_id)?;
+            // A follow-up without its own subject replies in the first
+            // email's thread.
+            let subject = if step.subject.trim().is_empty() && Some(step.id) != opening {
+                reply_subject(&subject)
+            } else {
+                subject
+            };
+            if let Err(reasons) = gate::check(to, &subject, &body_text) {
+                return Err(CampaignError::Delivery(DeliveryError::Rejected(format!(
+                    "Email {} would be blocked before sending: {}",
+                    step.position,
+                    reasons.join("; ")
+                ))));
+            }
+            let advice = gate::lint(&subject, &body_text);
+            let subject = format!("[TEST] {subject}");
+            let rfc_message_id = match &mailbox {
+                Mailbox::Identity(credentials) => Some(format!(
+                    "<{send_id}@{}>",
+                    domain(&credentials.identity.from_email)
+                )),
+                Mailbox::Inbox { .. } => None,
+            };
+            let email = OutboundEmail {
+                send_id,
+                to_email: to.to_string(),
+                to_name: None,
+                subject: subject.clone(),
+                body_html,
+                body_text,
+                body_macro: None,
+                rfc_message_id,
+                replying_to: None,
+                in_reply_to: None,
+                unsubscribe_url: None,
+                // A test goes to the tester alone: no CC, no tracking, no tags.
+                cc: Vec::new(),
+                campaign_id: None,
+                step_id: None,
+                track: false,
+            };
+            self.identities
+                .outbox
+                .deliver(&mailbox, &email)
+                .await
+                .map_err(CampaignError::Delivery)?;
+            sent.push(TestSent {
+                step_id: step.id,
+                subject,
+                to: to.to_string(),
+                advice,
+            });
+        }
+        Ok(TestSendOutcome {
+            sent,
+            sample_email: sample.map(|address| address.email),
+        })
+    }
+
     #[tracing::instrument(skip_all, fields(campaign_id = %recipient.campaign_id, position = recipient.position), err)]
     async fn send_one(
         &self,
@@ -654,11 +893,23 @@ where
             replying_to,
             in_reply_to,
             unsubscribe_url,
+            cc: batch.campaign.settings.cc.clone().unwrap_or_default(),
+            campaign_id: Some(recipient.campaign_id),
+            step_id: Some(step.id),
+            track: batch.campaign.settings.track_opens,
         };
         let outcome = self.identities.outbox.deliver(&mailbox, &email).await;
         let (record, update) = match outcome {
             Ok(delivered) => {
                 batch.usage[index].sent_today += 1;
+                if let Some(provider_id) = &delivered.provider_message_id
+                    && let Err(error) = self
+                        .repo()
+                        .record_provider_message(send_id, provider_id)
+                        .await
+                {
+                    tracing::warn!(error = ?error, "provider message id not stored");
+                }
                 (
                     SendRecord::Sent {
                         email_message_id: delivered.email_message_id,
@@ -697,6 +948,27 @@ where
         };
         self.finalize(recipient, Some((send_id, record)), update)
             .await
+    }
+}
+
+impl<R, D, A, C, B, IR, Ci, O> TestSender for CampaignSender<R, D, A, C, B, IR, Ci, O>
+where
+    R: SenderRepo,
+    D: DatabaseStorageService,
+    A: EntityAccessService + AccessibleCampaigns,
+    C: ContactDirectory,
+    B: MacroEventBroker,
+    IR: IdentityRepo,
+    Ci: SecretCipher,
+    O: Outbox,
+{
+    fn send_test<'a>(
+        &'a self,
+        campaign: &'a Campaign,
+        request: &'a TestSend,
+        to: &'a str,
+    ) -> BoxFuture<'a, Result<TestSendOutcome, CampaignError>> {
+        Box::pin(self.test_send(campaign, request, to))
     }
 }
 
@@ -739,6 +1011,11 @@ mod test {
             sent_subject: None,
             inbound_subject: Some(subject.into()),
             inbound_text: None,
+            owner: "macro|owner@example.com".into(),
+            campaign_name: "Test".into(),
+            sent_body: None,
+            sender_name: None,
+            sender_email: None,
         }
     }
 

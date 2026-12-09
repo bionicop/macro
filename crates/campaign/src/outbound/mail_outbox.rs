@@ -4,6 +4,7 @@ use super::sendgrid::SendGridSender;
 use super::smtp::SmtpSender;
 use crate::domain::models::{
     Delivered, DeliveryError, IdentityCredentials, IdentityTransport, Mailbox, OutboundEmail,
+    Secret, SendgridSenders,
 };
 use crate::domain::ports::{InboxSend, Outbox};
 
@@ -47,5 +48,18 @@ impl<Inbox: InboxSend> Outbox for MailOutbox<Inbox> {
             IdentityTransport::Smtp => self.smtp.verify(credentials).await,
             IdentityTransport::Sendgrid => self.sendgrid.verify(credentials).await,
         }
+    }
+
+    async fn sendgrid_senders(&self, key: &Secret) -> Result<SendgridSenders, DeliveryError> {
+        self.sendgrid.senders(key).await
+    }
+
+    async fn sendgrid_activity(
+        &self,
+        key: &Secret,
+        from_email: &str,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Vec<crate::domain::models::ProviderActivity>, DeliveryError> {
+        self.sendgrid.activity(key, from_email, since).await
     }
 }

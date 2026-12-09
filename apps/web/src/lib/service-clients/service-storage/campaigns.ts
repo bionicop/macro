@@ -229,12 +229,21 @@ export type CampaignProblem = {
 /** Whether the campaign can launch, and what to fix first if not. */
 export type CampaignCheck = { ready: boolean; problems: CampaignProblem[] };
 
-/** Which step and row a test send renders; all steps and the first row by default. */
-export type CampaignTestInput = { stepId?: string; rowId?: string };
+/**
+ * Which step and row a test send renders (all steps and the first row by
+ * default), and where it goes (the caller's own address by default).
+ */
+export type CampaignTestInput = {
+  stepId?: string;
+  rowId?: string;
+  toEmail?: string;
+};
 
-/** Test emails go to the caller only, never to recipients, and count nowhere. */
+/** Test emails never go to recipients and count nowhere. */
 export type CampaignTestResult = {
-  sent: { stepId: string; subject: string; to: string }[];
+  sent: { stepId: string; subject: string; to: string; advice: string[] }[];
+  /** The recipient whose details filled the emails. */
+  sampleEmail: string | null;
 };
 
 export type CampaignIdentityTransport = 'smtp' | 'sendgrid';
@@ -340,7 +349,7 @@ export const campaignsClient = {
   /** What would stop the campaign from sending; empty when it is ready. */
   check: (id: string) =>
     dssFetch<CampaignCheck>(`/campaigns/${id}/check`, { method: 'GET' }),
-  /** Send the rendered steps to the caller's own address, marked [Test]. */
+  /** Send the rendered steps to one address (the caller's by default), marked [TEST]. */
   sendTest: (id: string, input: CampaignTestInput = {}) =>
     dssFetch<CampaignTestResult>(`/campaigns/${id}/test`, {
       method: 'POST',

@@ -1,0 +1,82 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.id, d.campaign_id, d.recipient_email, d.inbound_subject, d.inbound_text,\n                      se.subject AS \"sent_subject?\", c.user_id AS owner, c.name AS campaign_name,\n                      st.body_text AS \"sent_body?\", i.from_name AS \"sender_name?\",\n                      coalesce(i.from_email, l.email_address) AS sender_email\n               FROM campaign_reply_drafts d\n               JOIN campaign_entities c ON c.id = d.campaign_id\n               LEFT JOIN campaign_sends se ON se.id = d.send_id\n               LEFT JOIN campaign_steps st ON st.id = se.step_id\n               LEFT JOIN campaign_sending_identities i ON i.id = se.identity_id\n               LEFT JOIN email_links l ON l.id = se.link_id\n               WHERE d.status = 'pending' AND c.auto_draft_replies AND c.trashed_at IS NULL\n                 AND (d.updated_at = d.created_at OR d.updated_at < now() - interval '1 hour')\n               ORDER BY d.updated_at, d.id\n               LIMIT $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "campaign_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "recipient_email",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "inbound_subject",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "inbound_text",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "sent_subject?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "owner",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "campaign_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "sent_body?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "sender_name?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "sender_email",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "668d6ff26f1731c17c11f1ab4ae8a6154632af063f279275855606c7dc05edfc"
+}

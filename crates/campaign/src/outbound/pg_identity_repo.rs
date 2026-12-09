@@ -163,4 +163,52 @@ impl<Database: Send + Sync + 'static> IdentityRepo for PgCampaignRepo<Database> 
         .rows_affected()
             == 1)
     }
+
+    async fn sendgrid_key(
+        &self,
+        user_id: &str,
+    ) -> Result<Option<(EncryptedSecret, DateTime<Utc>)>, Self::Error> {
+        let row = sqlx::query!(
+            "SELECT secret_ciphertext, encryption_version, kms_key_id, checked_at
+             FROM campaign_sendgrid_accounts WHERE user_id = $1",
+            user_id
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row.map(|row| {
+            (
+                EncryptedSecret {
+                    ciphertext: row.secret_ciphertext,
+                    encryption_version: row.encryption_version,
+                    kms_key_id: row.kms_key_id,
+                },
+                row.checked_at,
+            )
+        }))
+    }
+
+    async fn put_sendgrid_key(
+        &self,
+        user_id: &str,
+        secret: &EncryptedSecret,
+    ) -> Result<(), Self::Error> {
+        sqlx::query!(
+            "INSERT INTO campaign_sendgrid_accounts
+                 (user_id, secret_ciphertext, encryption_version, kms_key_id, checked_at)
+             VALUES ($1, $2, $3, $4, now())
+             ON CONFLICT (user_id) DO UPDATE SET
+                 secret_ciphertext = EXCLUDED.secret_ciphertext,
+                 encryption_version = EXCLUDED.encryption_version,
+                 kms_key_id = EXCLUDED.kms_key_id,
+                 checked_at = now()",
+            user_id,
+            &secret.ciphertext,
+            secret.encryption_version,
+            &secret.kms_key_id,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
 }

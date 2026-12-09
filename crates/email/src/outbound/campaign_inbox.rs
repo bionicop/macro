@@ -65,6 +65,7 @@ impl<Send: EmailSendService + 'static> InboxSend for CampaignInbox<Send> {
             // Admitted: email's worker owns delivery from here.
             SendAttemptStatus::Accepted | SendAttemptStatus::Sending | SendAttemptStatus::Sent => {
                 Ok(Delivered {
+                    provider_message_id: None,
                     email_message_id: attempt.message_id,
                     rfc_message_id: None,
                 })
@@ -100,7 +101,16 @@ fn draft(owner: &MacroUserIdStr<'static>, email: &OutboundEmail) -> CreateDraftI
             name: email.to_name.clone(),
             photo_url: None,
         }],
-        cc: Vec::new(),
+        cc: email
+            .cc
+            .iter()
+            .filter(|cc| !cc.eq_ignore_ascii_case(&email.to_email))
+            .map(|cc| ContactInfo {
+                email: cc.clone(),
+                name: None,
+                photo_url: None,
+            })
+            .collect(),
         bcc: Vec::new(),
         body_text: Some(email.body_text.clone()),
         body_html: Some(URL_SAFE_NO_PAD.encode(email.body_html.as_bytes())),
@@ -137,6 +147,10 @@ mod test {
             replying_to: None,
             in_reply_to: None,
             unsubscribe_url: None,
+            cc: Vec::new(),
+            campaign_id: None,
+            step_id: None,
+            track: false,
         };
         let input = draft(&owner, &email);
         assert_eq!(input.db_id, Some(email.send_id));

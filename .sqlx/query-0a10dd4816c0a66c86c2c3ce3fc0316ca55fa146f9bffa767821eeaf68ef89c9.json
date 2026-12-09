@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO campaign_send_tracking (send_id, provider_message_id, status)\n             VALUES ($1, $2, 'processed')\n             ON CONFLICT (send_id) DO UPDATE SET provider_message_id = EXCLUDED.provider_message_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0a10dd4816c0a66c86c2c3ce3fc0316ca55fa146f9bffa767821eeaf68ef89c9"
+}

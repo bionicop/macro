@@ -94,10 +94,17 @@ impl SmtpSender {
         session
             .expect(&format!("RCPT TO:<{to}>\r\n"), &[250, 251])
             .await?;
+        for cc in &email.cc {
+            let cc = envelope_address(cc)?;
+            session
+                .expect(&format!("RCPT TO:<{cc}>\r\n"), &[250, 251])
+                .await?;
+        }
         session.expect("DATA\r\n", &[354]).await?;
         session.data(&message).await?;
         session.quit().await;
         Ok(Delivered {
+            provider_message_id: None,
             email_message_id: None,
             rfc_message_id: email.rfc_message_id.clone(),
         })
@@ -441,6 +448,19 @@ pub(crate) fn mime(
         .subject(email.subject.clone())
         .text_body(email.body_text.clone())
         .html_body(email.body_html.clone());
+    let cc: Vec<String> = email
+        .cc
+        .iter()
+        .filter(|cc| !cc.eq_ignore_ascii_case(&email.to_email))
+        .cloned()
+        .collect();
+    if !cc.is_empty() {
+        builder = builder.cc(Address::new_list(
+            cc.into_iter()
+                .map(|cc| Address::new_address(None::<String>, cc))
+                .collect(),
+        ));
+    }
     if let Some(id) = &email.rfc_message_id {
         builder = builder.message_id(bare_id(id));
     }

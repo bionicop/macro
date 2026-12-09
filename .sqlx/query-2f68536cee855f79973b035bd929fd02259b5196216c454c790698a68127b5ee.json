@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT i.id, i.user_id\n             FROM campaign_sends s\n             JOIN campaign_sending_identities i ON i.id = s.identity_id\n             JOIN campaign_send_tracking t ON t.send_id = s.id\n             WHERE s.sent_at > $1 AND i.transport = 'sendgrid'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "2f68536cee855f79973b035bd929fd02259b5196216c454c790698a68127b5ee"
+}

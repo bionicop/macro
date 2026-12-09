@@ -2,8 +2,8 @@
 //! encrypted to their owner.
 
 use super::models::{
-    CampaignError, CreateSendingIdentity, IdentityCredentials, IdentityTransport, SendingIdentity,
-    StoredIdentity,
+    AddSendgridSender, CampaignError, CreateSendingIdentity, IdentityCredentials,
+    IdentityTransport, SendgridAccount, SendgridSenders, SendingIdentity, StoredIdentity,
 };
 use super::ports::{IdentityRepo, Outbox, SecretCipher};
 use super::service::storage;
@@ -39,6 +39,47 @@ pub trait IdentityService: Send + Sync + 'static {
         user: &MacroUserIdStr<'static>,
         id: Uuid,
     ) -> impl Future<Output = Result<(), CampaignError>> + Send;
+    /// The caller's connected SendGrid account, read fresh from SendGrid.
+    fn sendgrid_account(
+        &self,
+        user: &MacroUserIdStr<'static>,
+    ) -> impl Future<Output = Result<SendgridAccount, CampaignError>> + Send;
+    /// Check a SendGrid key with SendGrid, then store it encrypted.
+    fn connect_sendgrid(
+        &self,
+        user: &MacroUserIdStr<'static>,
+        key: super::models::Secret,
+    ) -> impl Future<Output = Result<SendgridAccount, CampaignError>> + Send;
+    /// A SendGrid sender for one address using the connected key. The
+    /// address must be on an authenticated domain or verified itself.
+    fn add_sendgrid_sender(
+        &self,
+        user: &MacroUserIdStr<'static>,
+        input: AddSendgridSender,
+    ) -> impl Future<Output = Result<SendingIdentity, CampaignError>> + Send;
+}
+
+fn account(checked_at: Option<chrono::DateTime<Utc>>, senders: SendgridSenders) -> SendgridAccount {
+    SendgridAccount {
+        connected: checked_at.is_some(),
+        checked_at,
+        domains: senders.domains,
+        verified_senders: senders.verified_senders,
+    }
+}
+
+/// Whether `senders` lets `address` send: its domain is authenticated and
+/// valid, or the address itself is verified.
+fn may_send(senders: &SendgridSenders, address: &str) -> bool {
+    let domain = address.rsplit_once('@').map_or("", |(_, domain)| domain);
+    senders
+        .domains
+        .iter()
+        .any(|d| d.valid && d.domain.eq_ignore_ascii_case(domain))
+        || senders
+            .verified_senders
+            .iter()
+            .any(|sender| sender.eq_ignore_ascii_case(address))
 }
 
 /// Identities over storage, a KMS cipher and the provider check. Without a
@@ -212,6 +253,117 @@ where
             .upsert_identity(&StoredIdentity {
                 identity,
                 user_id: user.as_ref().to_string(),
+                secret,
+            })
+            .await
+            .map_err(storage)?;
+        Ok(stored.identity)
+    }
+
+    async fn sendgrid_account(
+        &self,
+        user: &MacroUserIdStr<'static>,
+    ) -> Result<SendgridAccount, CampaignError> {
+        let Some((secret, checked_at)) = self
+            .repo
+            .sendgrid_key(user.as_ref())
+            .await
+            .map_err(storage)?
+        else {
+            return Ok(account(None, SendgridSenders::default()));
+        };
+        let cipher = self.cipher.as_ref().ok_or(CampaignError::Unavailable(
+            "Sending identities are not configured",
+        ))?;
+        let key = cipher
+            .decrypt(user.as_ref(), &secret)
+            .await
+            .map_err(storage)?;
+        let senders = self.outbox.sendgrid_senders(&key).await?;
+        Ok(account(Some(checked_at), senders))
+    }
+
+    #[tracing::instrument(skip_all, err)]
+    async fn connect_sendgrid(
+        &self,
+        user: &MacroUserIdStr<'static>,
+        key: super::models::Secret,
+    ) -> Result<SendgridAccount, CampaignError> {
+        let cipher = self.cipher.as_ref().ok_or(CampaignError::Unavailable(
+            "Sending identities are not configured",
+        ))?;
+        let trimmed = super::models::Secret::new(key.expose().trim().to_string());
+        if trimmed.expose().is_empty() || trimmed.expose().len() > MAX_SECRET {
+            return Err(CampaignError::Invalid("Paste a SendGrid API key"));
+        }
+        let senders = self.outbox.sendgrid_senders(&trimmed).await?;
+        let secret = cipher
+            .encrypt(user.as_ref(), &trimmed)
+            .await
+            .map_err(storage)?;
+        self.repo
+            .put_sendgrid_key(user.as_ref(), &secret)
+            .await
+            .map_err(storage)?;
+        Ok(account(Some(Utc::now()), senders))
+    }
+
+    #[tracing::instrument(skip_all, err)]
+    async fn add_sendgrid_sender(
+        &self,
+        user: &MacroUserIdStr<'static>,
+        input: AddSendgridSender,
+    ) -> Result<SendingIdentity, CampaignError> {
+        let Some((secret, _)) = self
+            .repo
+            .sendgrid_key(user.as_ref())
+            .await
+            .map_err(storage)?
+        else {
+            return Err(CampaignError::Invalid("Connect a SendGrid account first"));
+        };
+        let cipher = self.cipher.as_ref().ok_or(CampaignError::Unavailable(
+            "Sending identities are not configured",
+        ))?;
+        let key = cipher
+            .decrypt(user.as_ref(), &secret)
+            .await
+            .map_err(storage)?;
+        let mut identity = identity(&CreateSendingIdentity {
+            transport: IdentityTransport::Sendgrid,
+            from_email: input.from_email,
+            from_name: input.from_name,
+            smtp_host: None,
+            smtp_port: None,
+            imap_host: None,
+            imap_port: None,
+            username: None,
+            secret: key.clone(),
+        })?;
+        let senders = self.outbox.sendgrid_senders(&key).await?;
+        if !may_send(&senders, &identity.from_email) {
+            return Err(CampaignError::Invalid(
+                "SendGrid will not send from that address: authenticate its domain or verify the address in SendGrid first",
+            ));
+        }
+        // The same address again keeps the existing sender's id.
+        if let Some(existing) = self
+            .repo
+            .list_identities(user.as_ref())
+            .await
+            .map_err(storage)?
+            .into_iter()
+            .find(|stored| stored.identity.from_email == identity.from_email)
+        {
+            identity.id = existing.identity.id;
+        }
+        identity.verified_at = Some(Utc::now());
+        let stored = self
+            .repo
+            .upsert_identity(&StoredIdentity {
+                identity,
+                user_id: user.as_ref().to_string(),
+                // The account key, already encrypted for this user.
                 secret,
             })
             .await

@@ -42,7 +42,10 @@ pub use read::{
     GetCampaign, GetCampaignResponse, ListCampaignRecipients, ListCampaignRecipientsResponse,
     ListCampaigns, ListCampaignsResponse,
 };
-pub use send::{LaunchCampaign, LaunchCampaignResponse, PauseCampaign, PauseCampaignResponse};
+pub use send::{
+    CheckCampaign, CheckCampaignResponse, LaunchCampaign, LaunchCampaignResponse, PauseCampaign,
+    PauseCampaignResponse,
+};
 
 /// The campaign use cases, access, and the agent the tools act as.
 pub struct CampaignToolContext<S, E> {
@@ -91,6 +94,7 @@ where
         .add_tool::<RemoveCampaignRecipients, CampaignToolContext<S, E>>()
         .add_tool::<ListReplyDrafts, CampaignToolContext<S, E>>()
         .add_tool::<UpdateReplyDraft, CampaignToolContext<S, E>>()
+        .add_tool::<CheckCampaign, CampaignToolContext<S, E>>()
         .add_tool::<LaunchCampaign, CampaignToolContext<S, E>>()
         .add_tool::<PauseCampaign, CampaignToolContext<S, E>>()
 }
@@ -196,8 +200,14 @@ pub struct ToolSettings {
     pub send_days: u8,
     /// Stop a recipient's sequence when they reply.
     pub stop_on_reply: bool,
-    /// Count opens with a tracking pixel.
+    /// Track opens and link clicks. Opens are inflated by mail apps that load
+    /// images automatically; clicks and replies are the reliable signal.
     pub track_opens: bool,
+    /// People copied (CC) on every email, e.g. a manager or IT, only the
+    /// ones the user named. Never BCC. Omit to keep the current list; an
+    /// empty list removes every CC.
+    #[serde(default)]
+    pub cc: Option<Vec<String>>,
     /// Queue a draft reply, for the user to review, when a recipient replies.
     /// Drafts are never sent. Omit to keep the current value.
     #[serde(default)]
@@ -214,6 +224,7 @@ impl ToolSettings {
             stop_on_reply: settings.stop_on_reply,
             track_opens: settings.track_opens,
             auto_draft_replies: Some(settings.auto_draft_replies),
+            cc: settings.cc.clone(),
         }
     }
 
@@ -230,6 +241,7 @@ impl ToolSettings {
             auto_draft_replies: self
                 .auto_draft_replies
                 .unwrap_or(current.auto_draft_replies),
+            cc: self.cc.or_else(|| current.cc.clone()),
         }
     }
 }

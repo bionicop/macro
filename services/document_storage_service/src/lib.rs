@@ -3,6 +3,7 @@
 //! link this library, so the service compiles once and caches as one rlib.
 
 mod api;
+mod campaign_reply_drafter;
 mod config;
 mod db_pools;
 mod external_chat;

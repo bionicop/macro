@@ -6,7 +6,8 @@ use super::events::{
     CampaignRenamedMetadata, CampaignTopicEvent,
 };
 use super::models::{
-    AccessibleCampaign, Campaign, CampaignBlueprint, CampaignError, CampaignSettings,
+    AccessibleCampaign, Campaign, CampaignBlueprint, CampaignCheck, CampaignError, CampaignEvents,
+    CampaignProblem, CampaignSettings,
     CampaignSharing, CampaignStats, CampaignStatus, CreateCampaign, DailyRange, DailyStats,
     Enrollment, LaunchCampaign, LaunchOutcome, Recipient, Recipients, ReplyDraft,
     ReplyDraftOutcome, ReplyDraftStatus, ReplyDraftUpdate, Sender, SendersOutcome, Step, StepInput,
@@ -198,6 +199,17 @@ pub trait CampaignService: Send + Sync + 'static {
         &self,
         receipt: EntityAccessReceipt<ViewAccessLevel>,
     ) -> impl Future<Output = Result<CampaignStats, CampaignError>> + Send;
+    /// What would stop the campaign from launching.
+    fn check(
+        &self,
+        receipt: EntityAccessReceipt<ViewAccessLevel>,
+    ) -> impl Future<Output = Result<CampaignCheck, CampaignError>> + Send;
+    /// The newest things that happened to recipients, at most `limit`.
+    fn events(
+        &self,
+        receipt: EntityAccessReceipt<ViewAccessLevel>,
+        limit: u32,
+    ) -> impl Future<Output = Result<CampaignEvents, CampaignError>> + Send;
     /// Draft replies queued for the owner, newest first, optionally of one
     /// status.
     fn reply_drafts(
@@ -232,7 +244,7 @@ pub struct CampaignServiceImpl<Repo, Databases, Access, Contacts, Broker> {
     pub(super) repo: Repo,
     pub(super) databases: Arc<Databases>,
     access: Arc<Access>,
-    contacts: Contacts,
+    pub(super) contacts: Contacts,
     broker: Broker,
 }
 
@@ -477,7 +489,7 @@ fn contact_references(
 }
 
 /// The contact a row references, if any.
-fn row_contact(row: &StorageRow, column: ColumnId) -> Option<Uuid> {
+pub(super) fn row_contact(row: &StorageRow, column: ColumnId) -> Option<Uuid> {
     match row.cells.get(&column)? {
         PropertyValue::EntityRef(values) => values
             .iter()
@@ -929,6 +941,32 @@ where
         settings.time_zone = parse_zone(&settings.time_zone)
             .map(|zone| zone.name().to_string())
             .unwrap_or(settings.time_zone);
+        if let Some(cc) = settings.cc.as_mut() {
+            let mut clean: Vec<String> = Vec::new();
+            for address in cc.iter().map(|a| a.trim().to_ascii_lowercase()) {
+                if address.is_empty() {
+                    continue;
+                }
+                let valid = address.split_once('@').is_some_and(|(local, host)| {
+                    !local.is_empty()
+                        && host.contains('.')
+                        && !address.contains(char::is_whitespace)
+                        && !address.contains(['<', '>', ',', ';', '"'])
+                });
+                if !valid {
+                    return Err(CampaignError::Invalid(
+                        "Each CC must be one email address, like name@company.com",
+                    ));
+                }
+                if !clean.contains(&address) {
+                    clean.push(address);
+                }
+            }
+            if clean.len() > 10 {
+                return Err(CampaignError::Invalid("At most 10 CC addresses"));
+            }
+            *cc = clean;
+        }
         let campaign = self.live(&receipt).await?;
         if let Some(column) = settings.time_zone_column_id {
             let table = self.recipient_table(&campaign).await?;
@@ -1183,6 +1221,104 @@ where
             .remove_recipients(campaign.id, &rows)
             .await
             .map_err(storage)
+    }
+
+    async fn check(
+        &self,
+        receipt: EntityAccessReceipt<ViewAccessLevel>,
+    ) -> Result<CampaignCheck, CampaignError> {
+        let campaign = self.live(&receipt).await?;
+        let mut problems = Vec::new();
+        let mut problem = |kind: &str, message: String, step_id: Option<Uuid>| {
+            problems.push(CampaignProblem {
+                kind: kind.to_string(),
+                message,
+                step_id,
+            });
+        };
+        let steps = self.repo.steps(campaign.id).await.map_err(storage)?;
+        match steps.first() {
+            None => problem("no_steps", "Write at least one email.".into(), None),
+            Some(first) if first.subject.trim().is_empty() => problem(
+                "empty_subject",
+                "Give the first email a subject.".into(),
+                Some(first.id),
+            ),
+            Some(_) => {}
+        }
+        for step in &steps {
+            if step.body_html.trim().is_empty() {
+                problem(
+                    "empty_body",
+                    format!("Email {} has no body.", step.position),
+                    Some(step.id),
+                );
+            }
+        }
+        let table = self.recipient_table(&campaign).await?;
+        let columns: Vec<String> = table
+            .columns
+            .iter()
+            .map(|column| column.name().to_string())
+            .collect();
+        for step in &steps {
+            if let Err(error) =
+                template::check_fields([step.subject.as_str(), step.body_html.as_str()], &columns)
+            {
+                problem(
+                    "unknown_merge_field",
+                    format!("Email {}: {error}", step.position),
+                    Some(step.id),
+                );
+            }
+        }
+        if self.repo.senders(campaign.id).await.map_err(storage)?.is_empty() {
+            problem(
+                "no_senders",
+                "Choose a mailbox to send from.".into(),
+                None,
+            );
+        }
+        let rows = self
+            .databases
+            .storage_rows(
+                campaign.database_id,
+                campaign.table_id,
+                StorageRowsQuery::default(),
+            )
+            .await?;
+        if rows.rows.is_empty() {
+            problem("no_recipients", "Add people to the campaign.".into(), None);
+        }
+        if SendWindow::from_settings(&campaign.settings).is_err()
+            || campaign.settings.send_days == 0
+            || campaign.settings.window_start_minute >= campaign.settings.window_end_minute
+        {
+            problem(
+                "window_empty",
+                "The sending window has no time in it; pick days and hours.".into(),
+                None,
+            );
+        }
+        Ok(CampaignCheck {
+            ready: problems.is_empty(),
+            problems,
+        })
+    }
+
+    async fn events(
+        &self,
+        receipt: EntityAccessReceipt<ViewAccessLevel>,
+        limit: u32,
+    ) -> Result<CampaignEvents, CampaignError> {
+        let campaign = self.live(&receipt).await?;
+        Ok(CampaignEvents {
+            events: self
+                .repo
+                .events(campaign.id, limit.clamp(1, 200))
+                .await
+                .map_err(storage)?,
+        })
     }
 
     async fn stats(

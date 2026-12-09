@@ -4,8 +4,10 @@ use crate::domain::export;
 use crate::domain::models::{
     AccessibleCampaign, CampaignError, CampaignSettings, CampaignSharing, CampaignStats,
     CreateCampaign, DailyRange, DailyStats, DeliveryError, LaunchCampaign, LaunchOutcome,
-    Recipients, ReplyDraft, ReplyDraftStatus, ReplyDraftUpdate, Sender, Step, StepInput,
+    Recipients, ReplyDraft, ReplyDraftStatus, ReplyDraftUpdate, Sender, Step, StepInput, TestSend,
+    TestSendOutcome, CampaignCheck, CampaignEvents,
 };
+use crate::domain::ports::TestSender;
 use crate::domain::service::CampaignService;
 use axum::{
     Json, Router,
@@ -45,6 +47,8 @@ pub struct CampaignRouterState<P, E, A> {
     pub access: Arc<E>,
     /// Authentication state.
     pub authorization: MacroAuthorizationState<A>,
+    /// Test sends; absent where this deployment cannot send mail.
+    pub test_sender: Option<Arc<dyn TestSender>>,
 }
 
 impl<P, E, A> Clone for CampaignRouterState<P, E, A> {
@@ -53,6 +57,7 @@ impl<P, E, A> Clone for CampaignRouterState<P, E, A> {
             service: self.service.clone(),
             access: self.access.clone(),
             authorization: self.authorization.clone(),
+            test_sender: self.test_sender.clone(),
         }
     }
 }
@@ -106,6 +111,9 @@ where
         )
         .route("/{id}/launch", post(launch::<P, E, A>))
         .route("/{id}/pause", post(pause::<P, E, A>))
+        .route("/{id}/test", post(test_send::<P, E, A>))
+        .route("/{id}/check", get(check::<P, E, A>))
+        .route("/{id}/events", get(events::<P, E, A>))
         .route("/{id}/recipients", get(recipients::<P, E, A>))
         .route("/{id}/recipients/export", get(export_recipients::<P, E, A>))
         .route(
@@ -535,6 +543,102 @@ pub async fn launch<P: CampaignService, E: EntityAccessService, A: MacroAuthoriz
                 receipt::<EditAccessLevel, _, _>(&*state.access, auth, id).await?,
                 None,
                 input,
+            )
+            .await?,
+    ))
+}
+
+/// Mail the campaign's emails, filled in with one recipient's details, to a
+/// single address with "[TEST]" in the subject. Records nothing and enrolls
+/// no one.
+#[utoipa::path(post, path = "/campaigns/{id}/test", operation_id = "test_send_campaign", request_body = TestSend,
+    params(("id" = Uuid, Path)), responses((status = 200, body = TestSendOutcome)))]
+pub async fn test_send<P: CampaignService, E: EntityAccessService, A: MacroAuthorizationService>(
+    auth: MacroAuthorizationExtractor<A, UserOrInternal>,
+    State(state): State<CampaignRouterState<P, E, A>>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<TestSend>,
+) -> Result<Json<TestSendOutcome>, CampaignError> {
+    let Some(sender) = state.test_sender.clone() else {
+        return Err(CampaignError::Unavailable(
+            "Campaign sending is not configured on this server",
+        ));
+    };
+    let user = &auth.authorization.user.macro_user_id;
+    // Sending mail from the campaign's mailboxes takes edit access.
+    state
+        .access
+        .generate_entity_access_receipt::<EditAccessLevel>(
+            user,
+            None,
+            &id.to_string(),
+            EntityType::Campaign,
+        )
+        .await?;
+    let campaign = state
+        .service
+        .get(
+            state
+                .access
+                .generate_entity_access_receipt::<ViewAccessLevel>(
+                    user,
+                    None,
+                    &id.to_string(),
+                    EntityType::Campaign,
+                )
+                .await?,
+        )
+        .await?
+        .campaign;
+    let to = input
+        .to_email
+        .as_deref()
+        .map(str::trim)
+        .filter(|to| !to.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| user.email_str().to_string());
+    Ok(Json(sender.send_test(&campaign, &input, &to).await?))
+}
+
+/// What would stop the campaign from launching; ready when empty.
+#[utoipa::path(get, path = "/campaigns/{id}/check", operation_id = "check_campaign",
+    params(("id" = Uuid, Path)), responses((status = 200, body = CampaignCheck)))]
+pub async fn check<P: CampaignService, E: EntityAccessService, A: MacroAuthorizationService>(
+    auth: MacroAuthorizationExtractor<A, UserOrInternal>,
+    State(state): State<CampaignRouterState<P, E, A>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<CampaignCheck>, CampaignError> {
+    Ok(Json(
+        state
+            .service
+            .check(receipt::<ViewAccessLevel, _, _>(&*state.access, auth, id).await?)
+            .await?,
+    ))
+}
+
+/// How many events to read.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct EventsQuery {
+    /// At most this many, newest first; 30 by default, 200 at most.
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// The newest sends, opens, replies, bounces and unsubscribes.
+#[utoipa::path(get, path = "/campaigns/{id}/events", operation_id = "get_campaign_events",
+    params(("id" = Uuid, Path), EventsQuery), responses((status = 200, body = CampaignEvents)))]
+pub async fn events<P: CampaignService, E: EntityAccessService, A: MacroAuthorizationService>(
+    auth: MacroAuthorizationExtractor<A, UserOrInternal>,
+    State(state): State<CampaignRouterState<P, E, A>>,
+    Path(id): Path<Uuid>,
+    Query(query): Query<EventsQuery>,
+) -> Result<Json<CampaignEvents>, CampaignError> {
+    Ok(Json(
+        state
+            .service
+            .events(
+                receipt::<ViewAccessLevel, _, _>(&*state.access, auth, id).await?,
+                query.limit.unwrap_or(30),
             )
             .await?,
     ))

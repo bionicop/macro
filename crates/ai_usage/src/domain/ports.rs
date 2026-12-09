@@ -87,6 +87,8 @@ pub enum AiFeature {
     /// An agent session its opener made non-billable: background work the
     /// user didn't ask for turn by turn. Recorded, never billed.
     NonBillableAgentSession,
+    /// Drafting answers to campaign replies, for a person to review.
+    CampaignReplyDraft,
 }
 
 /// Strip a provider prefix from a routing id, yielding the bare model api id

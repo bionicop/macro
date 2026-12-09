@@ -520,7 +520,7 @@ export function useCampaignCheckQuery(id: Accessor<string | undefined>) {
   return useQuery(() => campaignCheckOptions(id()));
 }
 
-/** `mutate({ id, stepId?, rowId? })`. Sends [Test] copies to the caller only. */
+/** `mutate({ id, stepId?, rowId?, toEmail? })`. Sends [TEST] copies to one address. */
 export function useSendCampaignTest() {
   return useMutation(() => ({
     mutationFn: ({
@@ -530,6 +530,7 @@ export function useSendCampaignTest() {
       id: string;
       stepId?: string;
       rowId?: string;
+      toEmail?: string;
     }) => throwOnErr(() => campaignsClient.sendTest(id, input)),
   }));
 }

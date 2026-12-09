@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FILTER (WHERE s.status = 'sent' AND s.bounced_at IS NULL\n                                         AND (t.send_id IS NULL OR t.delivered_at IS NOT NULL))\n                          AS \"delivered!\",\n                      count(t.clicked_at) AS \"clicked!\"\n               FROM campaign_sends s\n               LEFT JOIN campaign_send_tracking t ON t.send_id = s.id\n               WHERE s.campaign_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "delivered!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "clicked!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "ec6dcc0812ec61b6696dab86d23e5e750b8a3771c8b52b4d65c1a913f3f7a7f9"
+}

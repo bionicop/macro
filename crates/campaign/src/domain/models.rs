@@ -91,6 +91,10 @@ pub struct CampaignSettings {
     /// Drafts are never sent automatically.
     #[serde(default)]
     pub auto_draft_replies: bool,
+    /// People copied (CC) on every email of the campaign, e.g. a manager or
+    /// IT. Never BCC. Omit on update to keep the current list.
+    #[serde(default)]
+    pub cc: Option<Vec<String>>,
 }
 
 impl Default for CampaignSettings {
@@ -104,6 +108,7 @@ impl Default for CampaignSettings {
             stop_on_reply: true,
             track_opens: true,
             auto_draft_replies: false,
+            cc: None,
         }
     }
 }
@@ -363,6 +368,17 @@ pub struct ReplyDraftRequest {
     pub inbound_subject: Option<String>,
     /// The start of their reply.
     pub inbound_text: Option<String>,
+    /// The campaign's owner, whose AI usage this is.
+    pub owner: String,
+    /// The campaign's name.
+    pub campaign_name: String,
+    /// The plain text of the step they answered, as written (merge fields
+    /// unfilled): the sender's voice to match.
+    pub sent_body: Option<String>,
+    /// The name the email went out under.
+    pub sender_name: Option<String>,
+    /// The address it went out from.
+    pub sender_email: Option<String>,
 }
 
 /// Text written for a draft.
@@ -510,6 +526,11 @@ pub struct CampaignStats {
     pub sent: u64,
     /// Sent emails opened at least once.
     pub opened: u64,
+    /// Sent emails not bounced: confirmed by SendGrid for SendGrid sends,
+    /// otherwise every sent email without a bounce.
+    pub delivered: u64,
+    /// Emails with at least one tracked link click (SendGrid sends).
+    pub clicked: u64,
     /// Per-step counts, in sequence order.
     pub steps: Vec<StepStats>,
 }
@@ -652,6 +673,186 @@ pub struct LaunchOutcome {
     pub enrolled: u64,
     /// Rows skipped: no contact, no email, or a suppressed address.
     pub skipped: u64,
+}
+
+/// A test send: the campaign's emails, rendered with one recipient row's
+/// fields and mailed to one address. Nothing is recorded, no one is
+/// enrolled, and the subject is marked "[TEST]".
+#[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TestSend {
+    /// Only this email; every email of the sequence when absent.
+    #[serde(default)]
+    pub step_id: Option<Uuid>,
+    /// Recipient row whose fields fill the templates; the table's first row
+    /// when absent.
+    #[serde(default)]
+    #[schema(value_type = Option<Uuid>)]
+    pub row_id: Option<RowId>,
+    /// Where the test goes; the caller's own address when absent.
+    #[serde(default)]
+    pub to_email: Option<String>,
+}
+
+/// One test email that went out.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TestSent {
+    /// The step it renders.
+    pub step_id: Uuid,
+    /// Subject as sent, including the "[TEST]" mark.
+    pub subject: String,
+    /// The address it went to.
+    pub to: String,
+    /// Style advice for this email; it was sent anyway.
+    pub advice: Vec<String>,
+}
+
+/// What a test send did.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TestSendOutcome {
+    /// The emails sent, in sequence order.
+    pub sent: Vec<TestSent>,
+    /// The recipient whose fields filled the templates, when one was found.
+    #[schema(required = true)]
+    pub sample_email: Option<String>,
+}
+
+/// One reason a campaign cannot launch yet.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CampaignProblem {
+    /// Stable kind: `no_steps`, `empty_subject`, `empty_body`,
+    /// `unknown_merge_field`, `no_senders`, `no_recipients`, `window_empty`.
+    pub kind: String,
+    /// What to fix, for a person.
+    pub message: String,
+    /// The step at fault, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step_id: Option<Uuid>,
+}
+
+/// Whether a campaign would launch, and what to fix first if not.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CampaignCheck {
+    /// No problems.
+    pub ready: bool,
+    /// Everything that blocks a launch, in the order to fix it.
+    pub problems: Vec<CampaignProblem>,
+}
+
+/// What happened to a recipient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CampaignEventKind {
+    /// An email went out.
+    Sent,
+    /// The first open of an email.
+    Opened,
+    /// A reply arrived.
+    Replied,
+    /// The email bounced.
+    Bounced,
+    /// The recipient unsubscribed.
+    Unsubscribed,
+}
+
+impl CampaignEventKind {
+    /// Parse the query's label.
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "sent" => Self::Sent,
+            "opened" => Self::Opened,
+            "replied" => Self::Replied,
+            "bounced" => Self::Bounced,
+            "unsubscribed" => Self::Unsubscribed,
+            _ => return None,
+        })
+    }
+}
+
+/// One thing that happened to one recipient.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CampaignEvent {
+    /// Stable within the campaign.
+    pub id: String,
+    /// What happened.
+    pub kind: CampaignEventKind,
+    /// When.
+    pub at: DateTime<Utc>,
+    /// The recipient's address.
+    pub email: String,
+    /// The recipient's name.
+    #[schema(required = true)]
+    pub name: Option<String>,
+    /// The email it concerns.
+    #[schema(required = true)]
+    pub step_id: Option<Uuid>,
+}
+
+/// The newest events of a campaign.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CampaignEvents {
+    /// Newest first.
+    pub events: Vec<CampaignEvent>,
+}
+
+/// An authenticated SendGrid domain.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SendgridDomain {
+    /// The domain.
+    pub domain: String,
+    /// Its DNS records are verified, so any address on it can send.
+    pub valid: bool,
+}
+
+/// What a SendGrid key may send from.
+#[derive(Debug, Clone, Default)]
+pub struct SendgridSenders {
+    /// Authenticated domains.
+    pub domains: Vec<SendgridDomain>,
+    /// Addresses verified one at a time.
+    pub verified_senders: Vec<String>,
+}
+
+/// The SendGrid account connected for campaigns.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SendgridAccount {
+    /// A key is stored.
+    pub connected: bool,
+    /// When the key was last checked with SendGrid.
+    #[schema(required = true)]
+    pub checked_at: Option<DateTime<Utc>>,
+    /// Authenticated domains.
+    pub domains: Vec<SendgridDomain>,
+    /// Addresses verified one at a time (Single Sender Verification).
+    pub verified_senders: Vec<String>,
+}
+
+/// Connect a SendGrid API key.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConnectSendgrid {
+    /// The key, with the Mail Send permission.
+    #[schema(value_type = String)]
+    pub api_key: Secret,
+}
+
+/// A SendGrid sender for one address, using the connected key.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AddSendgridSender {
+    /// The `From` address; on an authenticated domain or verified itself.
+    pub from_email: String,
+    /// The `From` display name.
+    #[serde(default)]
+    pub from_name: Option<String>,
 }
 
 /// A row's contact, resolved for enrollment.
@@ -1071,6 +1272,29 @@ pub struct OutboundEmail {
     pub in_reply_to: Option<String>,
     /// One-click unsubscribe URL (RFC 8058).
     pub unsubscribe_url: Option<String>,
+    /// People copied (CC). Never BCC.
+    pub cc: Vec<String>,
+    /// The campaign, for provider tags; `None` on test sends.
+    pub campaign_id: Option<Uuid>,
+    /// The step, for provider tags; `None` on test sends.
+    pub step_id: Option<Uuid>,
+    /// Provider open and click tracking (SendGrid).
+    pub track: bool,
+}
+
+/// One message's state in SendGrid's Email Activity.
+#[derive(Debug, Clone)]
+pub struct ProviderActivity {
+    /// SendGrid's X-Message-Id (the part of `msg_id` before the first dot).
+    pub provider_message_id: String,
+    /// `processed`, `delivered` or `not_delivered`.
+    pub status: String,
+    /// Opens counted by SendGrid; machine opens included.
+    pub opens: i32,
+    /// Tracked link clicks.
+    pub clicks: i32,
+    /// SendGrid's last event time.
+    pub last_event_at: Option<DateTime<Utc>>,
 }
 
 /// The mailbox an email goes out from, resolved for delivery.
@@ -1094,6 +1318,8 @@ pub struct Delivered {
     pub email_message_id: Option<Uuid>,
     /// RFC Message-ID, when known.
     pub rfc_message_id: Option<String>,
+    /// The provider's id (SendGrid's X-Message-Id), for its activity.
+    pub provider_message_id: Option<String>,
 }
 
 /// Why a transport did not deliver.

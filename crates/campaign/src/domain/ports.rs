@@ -123,6 +123,12 @@ pub trait CampaignRepo: Send + Sync + 'static {
     ) -> impl Future<Output = Result<u64, Self::Error>> + Send;
     /// Recipient and send counts.
     fn stats(&self, id: Uuid) -> impl Future<Output = Result<CampaignStats, Self::Error>> + Send;
+    /// The newest sends, opens, replies, bounces and unsubscribes.
+    fn events(
+        &self,
+        id: Uuid,
+        limit: u32,
+    ) -> impl Future<Output = Result<Vec<crate::domain::models::CampaignEvent>, Self::Error>> + Send;
     /// Reply drafts, newest first, optionally of one status.
     fn reply_drafts(
         &self,
@@ -148,6 +154,22 @@ pub trait CampaignRepo: Send + Sync + 'static {
 /// What the sender worker needs beyond editing: leasing due recipients and
 /// recording each email around the provider call.
 pub trait SenderRepo: CampaignRepo {
+    /// Store the provider's id for a send (SendGrid's X-Message-Id).
+    fn record_provider_message(
+        &self,
+        send_id: Uuid,
+        provider_message_id: &str,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    /// SendGrid identities with tracked sends since `since`, with owners.
+    fn recent_sendgrid_identities(
+        &self,
+        since: DateTime<Utc>,
+    ) -> impl Future<Output = Result<Vec<(Uuid, String)>, Self::Error>> + Send;
+    /// Apply SendGrid activity to matching sends; how many matched.
+    fn apply_provider_activity(
+        &self,
+        activity: &[crate::domain::models::ProviderActivity],
+    ) -> impl Future<Output = Result<u64, Self::Error>> + Send;
     /// Live, active campaigns.
     fn active_campaigns(&self) -> impl Future<Output = Result<Vec<Uuid>, Self::Error>> + Send;
     /// Lease up to `limit` recipients due by `now` until `lease_until`,
@@ -251,6 +273,17 @@ pub trait IdentityRepo: Send + Sync + 'static {
         user_id: &str,
         id: Uuid,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    /// The user's connected SendGrid key and when it was checked.
+    fn sendgrid_key(
+        &self,
+        user_id: &str,
+    ) -> impl Future<Output = Result<Option<(EncryptedSecret, DateTime<Utc>)>, Self::Error>> + Send;
+    /// Store or replace the user's SendGrid key, checked now.
+    fn put_sendgrid_key(
+        &self,
+        user_id: &str,
+        secret: &EncryptedSecret,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
 /// Encrypts identity secrets, bound to their owner.
@@ -285,6 +318,18 @@ pub trait Outbox: Send + Sync + 'static {
         &self,
         credentials: &IdentityCredentials,
     ) -> impl Future<Output = Result<(), DeliveryError>> + Send;
+    /// Check a SendGrid key may send mail, and read what it may send from.
+    fn sendgrid_senders(
+        &self,
+        key: &Secret,
+    ) -> impl Future<Output = Result<crate::domain::models::SendgridSenders, DeliveryError>> + Send;
+    /// SendGrid Email Activity for mail from `from_email` since `since`.
+    fn sendgrid_activity(
+        &self,
+        key: &Secret,
+        from_email: &str,
+        since: DateTime<Utc>,
+    ) -> impl Future<Output = Result<Vec<crate::domain::models::ProviderActivity>, DeliveryError>> + Send;
 }
 
 /// Sends from a connected inbox as its owner, through email's send
@@ -316,6 +361,18 @@ pub trait ContactDirectory: Send + Sync + 'static {
 
 /// A boxed future, so a writer can be held as a trait object.
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Sends test emails for a campaign. Implemented by the sender; held as a
+/// trait object by the HTTP and agent adapters.
+pub trait TestSender: Send + Sync + 'static {
+    /// Render and mail the campaign's emails to `request.to_email`.
+    fn send_test<'a>(
+        &'a self,
+        campaign: &'a crate::domain::models::Campaign,
+        request: &'a crate::domain::models::TestSend,
+        to: &'a str,
+    ) -> BoxFuture<'a, Result<crate::domain::models::TestSendOutcome, CampaignError>>;
+}
 
 /// Writes draft replies, for example with a language model. Its output is
 /// only ever stored as a draft for a person to review; nothing it writes is

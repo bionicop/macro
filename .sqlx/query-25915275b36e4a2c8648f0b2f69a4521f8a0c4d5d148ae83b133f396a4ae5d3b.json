@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH input AS (\n                 SELECT * FROM unnest($1::text[], $2::text[], $3::int[], $4::int[], $5::timestamptz[])\n                     AS i(pid, status, opens, clicks, at)\n             ), matched AS (\n                 SELECT t.send_id, i.status, i.opens, i.clicks, i.at\n                 FROM campaign_send_tracking t JOIN input i ON i.pid = t.provider_message_id\n             ), tracked AS (\n                 UPDATE campaign_send_tracking t SET\n                     status = m.status,\n                     delivered_at = CASE WHEN m.status = 'delivered'\n                         THEN coalesce(t.delivered_at, m.at, now()) ELSE t.delivered_at END,\n                     open_count = greatest(t.open_count, m.opens),\n                     click_count = greatest(t.click_count, m.clicks),\n                     clicked_at = CASE WHEN m.clicks > 0\n                         THEN coalesce(t.clicked_at, m.at, now()) ELSE t.clicked_at END,\n                     last_event_at = m.at,\n                     checked_at = now()\n                 FROM matched m WHERE t.send_id = m.send_id\n                 RETURNING t.send_id\n             ), opened AS (\n                 UPDATE campaign_sends s SET\n                     opened_at = coalesce(s.opened_at, m.at, now()),\n                     open_count = greatest(s.open_count, m.opens)\n                 FROM matched m WHERE s.id = m.send_id AND m.opens > 0 AND m.status <> 'not_delivered'\n                 RETURNING 1\n             ), bounced AS (\n                 UPDATE campaign_sends s SET bounced_at = coalesce(m.at, now())\n                 FROM matched m\n                 WHERE s.id = m.send_id AND m.status = 'not_delivered' AND s.bounced_at IS NULL\n                 RETURNING s.campaign_id, s.row_id, s.recipient_email\n             ), stopped AS (\n                 UPDATE campaign_recipients r SET state = 'bounced', next_send_at = NULL, updated_at = now()\n                 FROM bounced b\n                 WHERE r.campaign_id = b.campaign_id AND r.row_id = b.row_id AND r.state = 'active'\n                 RETURNING 1\n             ), suppressed AS (\n                 INSERT INTO campaign_suppressions (team_id, email, reason, campaign_id)\n                 SELECT DISTINCT ON (c.team_id, lower(b.recipient_email))\n                        c.team_id, lower(b.recipient_email), 'bounced', b.campaign_id\n                 FROM bounced b JOIN campaign_entities c ON c.id = b.campaign_id\n                 ON CONFLICT DO NOTHING\n                 RETURNING 1\n             )\n             SELECT count(*) AS \"matched!\" FROM tracked",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "matched!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "Int4Array",
+        "Int4Array",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "25915275b36e4a2c8648f0b2f69a4521f8a0c4d5d148ae83b133f396a4ae5d3b"
+}

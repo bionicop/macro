@@ -39,10 +39,13 @@ export function LaunchDialog(props: LaunchDialogProps) {
   const test = useSendCampaignTest();
   const launch = useLaunchCampaign();
   const [tested, setTested] = createSignal<string>();
+  const [testTo, setTestTo] = createSignal('');
+  const [advice, setAdvice] = createSignal<string[]>([]);
   const ready = () => check.data?.ready === true;
 
   const close = () => {
     setTested(undefined);
+    setAdvice([]);
     test.reset();
     props.onClose();
   };
@@ -50,15 +53,20 @@ export function LaunchDialog(props: LaunchDialogProps) {
   const sendTest = () => {
     const id = props.campaignId;
     if (!id) return;
+    const toEmail = testTo().trim();
     test.mutate(
-      { id },
+      { id, ...(toEmail ? { toEmail } : {}) },
       {
         onSuccess: (result) => {
           const to = result.sent[0]?.to;
+          const sample = result.sampleEmail
+            ? ` Filled in with ${result.sampleEmail}'s details.`
+            : '';
+          setAdvice([...new Set(result.sent.flatMap((s) => s.advice))]);
           setTested(
             result.sent.length === 0
               ? 'Nothing to send yet.'
-              : `${result.sent.length} test ${result.sent.length === 1 ? 'email' : 'emails'} sent to ${to}. Check your inbox.`
+              : `${result.sent.length} test ${result.sent.length === 1 ? 'email' : 'emails'} sent to ${to}.${sample} Check that inbox.`
           );
         },
       }
@@ -139,6 +147,17 @@ export function LaunchDialog(props: LaunchDialogProps) {
                 )}
               </Match>
             </Switch>
+            <label class="flex flex-col gap-1">
+              <span class="text-ink-muted">Send the test to</span>
+              <input
+                type="email"
+                class="rounded-md border border-edge-muted bg-transparent px-2 py-1 text-sm text-ink outline-none focus:border-accent"
+                placeholder="Your own address"
+                value={testTo()}
+                onInput={(event) => setTestTo(event.currentTarget.value)}
+                aria-label="Test email address"
+              />
+            </label>
             <Show when={tested()}>
               {(message) => (
                 <p class="flex items-center gap-2 text-ink-muted" role="status">
@@ -147,9 +166,25 @@ export function LaunchDialog(props: LaunchDialogProps) {
                 </p>
               )}
             </Show>
+            <Show when={advice().length > 0}>
+              <ul
+                class="flex flex-col gap-1 text-ink-muted"
+                aria-label="Style advice"
+              >
+                <For each={advice()}>
+                  {(item) => (
+                    <li class="flex items-start gap-2">
+                      <WarningIcon class="mt-0.5 size-4 shrink-0 text-warning" />
+                      {item}
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
             <Show when={test.isError}>
               <p class="text-failure" role="alert">
-                The test didn't send. Check the sender in Settings.
+                {test.error?.message ||
+                  "The test didn't send. Check the sender in Settings."}
               </p>
             </Show>
             <Show when={launch.isError}>
@@ -174,7 +209,7 @@ export function LaunchDialog(props: LaunchDialogProps) {
             disabled={test.isPending || launch.isPending || !check.data}
             onClick={sendTest}
           >
-            {test.isPending ? 'Sending…' : 'Send me a test'}
+            {test.isPending ? 'Sending…' : 'Send a test'}
           </Button>
           <Button
             type="button"

@@ -205,7 +205,8 @@ where
         )
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter()
+        let mut campaigns = rows
+            .into_iter()
             .map(|row| {
                 Ok(Campaign {
                     id: row.id,
@@ -231,13 +232,30 @@ where
                         stop_on_reply: row.stop_on_reply,
                         track_opens: row.track_opens,
                         auto_draft_replies: row.auto_draft_replies,
+                        cc: None,
                     },
                     launched_at: row.launched_at,
                     created_at: row.created_at,
                     trashed_at: row.trashed_at,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<Campaign>, Self::Error>>()?;
+        let cc = sqlx::query!(
+            "SELECT campaign_id, emails FROM campaign_cc WHERE campaign_id = ANY($1)",
+            ids
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        for campaign in &mut campaigns {
+            campaign.settings.cc = Some(
+                cc.iter()
+                    .find(|row| row.campaign_id == campaign.id)
+                    .map(|row| row.emails.clone())
+                    .unwrap_or_default(),
+            );
+        }
+        Ok(campaigns)
     }
 
     #[tracing::instrument(skip_all, err)]
@@ -398,6 +416,16 @@ where
         )
         .execute(&self.pool)
         .await?;
+        if let Some(cc) = &settings.cc {
+            sqlx::query!(
+                "INSERT INTO campaign_cc (campaign_id, emails, updated_at) VALUES ($1, $2, now())
+                 ON CONFLICT (campaign_id) DO UPDATE SET emails = EXCLUDED.emails, updated_at = now()",
+                id,
+                cc,
+            )
+            .execute(&self.pool)
+            .await?;
+        }
         Ok(())
     }
 
@@ -641,6 +669,66 @@ where
         Ok(result.rows_affected())
     }
 
+    async fn events(
+        &self,
+        id: Uuid,
+        limit: u32,
+    ) -> Result<Vec<crate::domain::models::CampaignEvent>, Self::Error> {
+        use crate::domain::models::{CampaignEvent, CampaignEventKind};
+        let rows = sqlx::query!(
+            r#"WITH sends AS (
+                 SELECT s.id, s.step_id, s.recipient_email, r.name,
+                        s.sent_at, s.opened_at, s.replied_at, s.bounced_at
+                 FROM campaign_sends s
+                 LEFT JOIN campaign_recipients r
+                     ON r.campaign_id = s.campaign_id AND r.row_id = s.row_id
+                 WHERE s.campaign_id = $1 AND s.status IN ('sent', 'uncertain')
+             )
+             SELECT id AS "id!", kind AS "kind!", at AS "at!", email AS "email!", name, step_id
+             FROM (
+                 SELECT id::text || ':sent' AS id, 'sent' AS kind, sent_at AS at,
+                        recipient_email AS email, name, step_id
+                 FROM sends WHERE sent_at IS NOT NULL
+                 UNION ALL
+                 SELECT id::text || ':opened', 'opened', opened_at, recipient_email, name, step_id
+                 FROM sends WHERE opened_at IS NOT NULL
+                 UNION ALL
+                 SELECT id::text || ':replied', 'replied', replied_at, recipient_email, name, step_id
+                 FROM sends WHERE replied_at IS NOT NULL
+                 UNION ALL
+                 SELECT id::text || ':bounced', 'bounced', bounced_at, recipient_email, name, step_id
+                 FROM sends WHERE bounced_at IS NOT NULL
+                 UNION ALL
+                 SELECT 'unsubscribed:' || x.email, 'unsubscribed', x.created_at, x.email,
+                        r.name, NULL::uuid
+                 FROM campaign_suppressions x
+                 LEFT JOIN campaign_recipients r
+                     ON r.campaign_id = x.campaign_id AND lower(r.email) = lower(x.email)
+                 WHERE x.campaign_id = $1 AND x.reason = 'unsubscribed'
+             ) events
+             ORDER BY at DESC, id
+             LIMIT $2"#,
+            id,
+            i64::from(limit),
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(|row| {
+                Ok(CampaignEvent {
+                    kind: CampaignEventKind::parse(&row.kind)
+                        .ok_or_else(|| decode("Invalid campaign event kind"))?,
+                    id: row.id,
+                    at: row.at,
+                    email: row.email,
+                    name: row.name,
+                    step_id: row.step_id,
+                })
+            })
+            .collect()
+    }
+
     async fn recipients(
         &self,
         id: Uuid,
@@ -727,7 +815,24 @@ where
                 bounced: count(row.bounced),
             })
             .collect();
+        // Untracked sends count as delivered unless they bounced; SendGrid
+        // sends only once SendGrid reports them delivered.
+        let tracked = sqlx::query!(
+            r#"SELECT count(*) FILTER (WHERE s.status = 'sent' AND s.bounced_at IS NULL
+                                         AND (t.send_id IS NULL OR t.delivered_at IS NOT NULL))
+                          AS "delivered!",
+                      count(t.clicked_at) AS "clicked!"
+               FROM campaign_sends s
+               LEFT JOIN campaign_send_tracking t ON t.send_id = s.id
+               WHERE s.campaign_id = $1"#,
+            id
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
         Ok(CampaignStats {
+            delivered: count(tracked.delivered),
+            clicked: count(tracked.clicked),
             enrolled: count(recipients.enrolled),
             active: count(recipients.active),
             completed: count(recipients.completed),
@@ -884,6 +989,111 @@ impl<Database> SenderRepo for PgCampaignRepo<Database>
 where
     Database: DatabaseStorageProvisioner<Transaction = Transaction<'static, Postgres>>,
 {
+    async fn record_provider_message(
+        &self,
+        send_id: Uuid,
+        provider_message_id: &str,
+    ) -> Result<(), Self::Error> {
+        sqlx::query!(
+            "INSERT INTO campaign_send_tracking (send_id, provider_message_id, status)
+             VALUES ($1, $2, 'processed')
+             ON CONFLICT (send_id) DO UPDATE SET provider_message_id = EXCLUDED.provider_message_id",
+            send_id,
+            provider_message_id,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn recent_sendgrid_identities(
+        &self,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<(Uuid, String)>, Self::Error> {
+        Ok(sqlx::query!(
+            "SELECT DISTINCT i.id, i.user_id
+             FROM campaign_sends s
+             JOIN campaign_sending_identities i ON i.id = s.identity_id
+             JOIN campaign_send_tracking t ON t.send_id = s.id
+             WHERE s.sent_at > $1 AND i.transport = 'sendgrid'",
+            since
+        )
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row.user_id))
+        .collect())
+    }
+
+    async fn apply_provider_activity(
+        &self,
+        activity: &[crate::domain::models::ProviderActivity],
+    ) -> Result<u64, Self::Error> {
+        let ids: Vec<&str> = activity.iter().map(|a| a.provider_message_id.as_str()).collect();
+        let statuses: Vec<&str> = activity.iter().map(|a| a.status.as_str()).collect();
+        let opens: Vec<i32> = activity.iter().map(|a| a.opens).collect();
+        let clicks: Vec<i32> = activity.iter().map(|a| a.clicks).collect();
+        let at: Vec<Option<DateTime<Utc>>> = activity.iter().map(|a| a.last_event_at).collect();
+        // A message SendGrid could not deliver is a bounce: the recipient
+        // stops and the address is suppressed for the team, as for an inbox
+        // bounce notice.
+        let matched = sqlx::query_scalar!(
+            r#"WITH input AS (
+                 SELECT * FROM unnest($1::text[], $2::text[], $3::int[], $4::int[], $5::timestamptz[])
+                     AS i(pid, status, opens, clicks, at)
+             ), matched AS (
+                 SELECT t.send_id, i.status, i.opens, i.clicks, i.at
+                 FROM campaign_send_tracking t JOIN input i ON i.pid = t.provider_message_id
+             ), tracked AS (
+                 UPDATE campaign_send_tracking t SET
+                     status = m.status,
+                     delivered_at = CASE WHEN m.status = 'delivered'
+                         THEN coalesce(t.delivered_at, m.at, now()) ELSE t.delivered_at END,
+                     open_count = greatest(t.open_count, m.opens),
+                     click_count = greatest(t.click_count, m.clicks),
+                     clicked_at = CASE WHEN m.clicks > 0
+                         THEN coalesce(t.clicked_at, m.at, now()) ELSE t.clicked_at END,
+                     last_event_at = m.at,
+                     checked_at = now()
+                 FROM matched m WHERE t.send_id = m.send_id
+                 RETURNING t.send_id
+             ), opened AS (
+                 UPDATE campaign_sends s SET
+                     opened_at = coalesce(s.opened_at, m.at, now()),
+                     open_count = greatest(s.open_count, m.opens)
+                 FROM matched m WHERE s.id = m.send_id AND m.opens > 0 AND m.status <> 'not_delivered'
+                 RETURNING 1
+             ), bounced AS (
+                 UPDATE campaign_sends s SET bounced_at = coalesce(m.at, now())
+                 FROM matched m
+                 WHERE s.id = m.send_id AND m.status = 'not_delivered' AND s.bounced_at IS NULL
+                 RETURNING s.campaign_id, s.row_id, s.recipient_email
+             ), stopped AS (
+                 UPDATE campaign_recipients r SET state = 'bounced', next_send_at = NULL, updated_at = now()
+                 FROM bounced b
+                 WHERE r.campaign_id = b.campaign_id AND r.row_id = b.row_id AND r.state = 'active'
+                 RETURNING 1
+             ), suppressed AS (
+                 INSERT INTO campaign_suppressions (team_id, email, reason, campaign_id)
+                 SELECT DISTINCT ON (c.team_id, lower(b.recipient_email))
+                        c.team_id, lower(b.recipient_email), 'bounced', b.campaign_id
+                 FROM bounced b JOIN campaign_entities c ON c.id = b.campaign_id
+                 ON CONFLICT DO NOTHING
+                 RETURNING 1
+             )
+             SELECT count(*) AS "matched!" FROM tracked"#,
+            &ids as _,
+            &statuses as _,
+            &opens,
+            &clicks,
+            &at as _,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(count(matched))
+    }
+
     async fn active_campaigns(&self) -> Result<Vec<Uuid>, Self::Error> {
         Ok(sqlx::query_scalar!(
             "SELECT id FROM campaign_entities WHERE status = 'active' AND trashed_at IS NULL"
@@ -1245,12 +1455,17 @@ where
     ) -> Result<Vec<ReplyDraftRequest>, Self::Error> {
         // A draft nobody could write is asked again only after an hour, so
         // one stubborn reply cannot starve the queue behind it.
-        Ok(sqlx::query!(
+        let rows = sqlx::query!(
             r#"SELECT d.id, d.campaign_id, d.recipient_email, d.inbound_subject, d.inbound_text,
-                      se.subject AS sent_subject
+                      se.subject AS "sent_subject?", c.user_id AS owner, c.name AS campaign_name,
+                      st.body_text AS "sent_body?", i.from_name AS "sender_name?",
+                      coalesce(i.from_email, l.email_address) AS sender_email
                FROM campaign_reply_drafts d
                JOIN campaign_entities c ON c.id = d.campaign_id
                LEFT JOIN campaign_sends se ON se.id = d.send_id
+               LEFT JOIN campaign_steps st ON st.id = se.step_id
+               LEFT JOIN campaign_sending_identities i ON i.id = se.identity_id
+               LEFT JOIN email_links l ON l.id = se.link_id
                WHERE d.status = 'pending' AND c.auto_draft_replies AND c.trashed_at IS NULL
                  AND (d.updated_at = d.created_at OR d.updated_at < now() - interval '1 hour')
                ORDER BY d.updated_at, d.id
@@ -1258,17 +1473,24 @@ where
             i64::from(limit),
         )
         .fetch_all(&self.pool)
-        .await?
-        .into_iter()
-        .map(|row| ReplyDraftRequest {
-            id: row.id,
-            campaign_id: row.campaign_id,
-            recipient_email: row.recipient_email,
-            sent_subject: row.sent_subject,
-            inbound_subject: row.inbound_subject,
-            inbound_text: row.inbound_text,
-        })
-        .collect())
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| ReplyDraftRequest {
+                id: row.id,
+                campaign_id: row.campaign_id,
+                recipient_email: row.recipient_email,
+                sent_subject: row.sent_subject,
+                inbound_subject: row.inbound_subject,
+                inbound_text: row.inbound_text,
+                owner: row.owner,
+                campaign_name: row.campaign_name,
+                sent_body: row.sent_body,
+                sender_name: row.sender_name,
+                sender_email: row.sender_email,
+            })
+            .collect())
     }
 
     async fn fill_reply_draft(&self, id: Uuid, text: &ReplyDraftText) -> Result<bool, Self::Error> {

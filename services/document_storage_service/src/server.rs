@@ -2066,19 +2066,31 @@ async fn run_server() -> anyhow::Result<()> {
             &config.campaign_sendgrid_event_key,
         ),
     };
-    if config.campaign_sender_enabled {
-        let links = campaign_links;
-        if links.is_none() {
-            tracing::warn!("campaign email will carry no unsubscribe link or open pixel");
-        }
-        let limits = campaign::domain::sender::SenderLimits::default();
-        let batch = limits.batch as usize;
-        let sender = campaign::domain::sender::CampaignSender::new(
+    let campaign_limits = campaign::domain::sender::SenderLimits::default();
+    let campaign_sender = Arc::new(
+        campaign::domain::sender::CampaignSender::new(
             campaign_service.clone(),
             campaign_identities.clone(),
-            links,
-            limits,
-        );
+            campaign_links.clone(),
+            campaign_limits,
+        )
+        .with_reply_drafter(Arc::new(
+            crate::campaign_reply_drafter::LlmReplyDrafter::from_env(
+                ai_usage::pg_recorder_with_enforcement(
+                    db.clone(),
+                    config.enable_ai_usage_enforcement,
+                ),
+            ),
+        )),
+    );
+    let campaign_test_sender: Arc<dyn campaign::domain::ports::TestSender> =
+        campaign_sender.clone();
+    if config.campaign_sender_enabled {
+        if campaign_links.is_none() {
+            tracing::warn!("campaign email will carry no unsubscribe link or open pixel");
+        }
+        let batch = campaign_limits.batch as usize;
+        let sender = campaign_sender.clone();
         tokio::spawn(async move {
             tracing::info!("starting campaign sender");
             const MAINTAIN_EVERY: std::time::Duration = std::time::Duration::from_secs(300);
@@ -3106,6 +3118,7 @@ async fn run_server() -> anyhow::Result<()> {
             service: campaign_service,
             access: entity_access_service.clone(),
             authorization: authorization_state.clone(),
+            test_sender: Some(campaign_test_sender),
         },
         campaign_identity_state: campaign::inbound::identity_router::IdentityRouterState {
             service: campaign_identities,
