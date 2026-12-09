@@ -7,13 +7,13 @@ use super::identities::IdentityServiceImpl;
 use super::links::{LinkAction, SignedLinks};
 use super::models::{
     Campaign, CampaignError, CampaignStatus, DeliveryError, DueRecipient, FirstSend,
-    MAX_SEND_ATTEMPTS, Mailbox, OutboundEmail, RecipientUpdate, ReplyDraftRequest, ReplyDraftText,
-    Reservation, SendRecord, SendStatus, SenderMailbox, SenderUsage, Step, TestSend,
-    TestSendOutcome, TestSent,
+    MAX_SEND_ATTEMPTS, Mailbox, OutboundEmail, RecipientUpdate, ReplyClaim, ReplyDelivery,
+    ReplyDraftRequest, ReplyDraftStatus, ReplyDraftText, Reservation, SendRecord, SendStatus,
+    SenderMailbox, SenderUsage, Step, TestSend, TestSendOutcome, TestSent,
 };
 use super::ports::{
-    BoxFuture, ContactDirectory, IdentityRepo, Outbox, ReplyDrafter, SecretCipher, SenderRepo,
-    TestSender,
+    BoxFuture, ContactDirectory, IdentityRepo, Outbox, ReplyDrafter, ReplySender, SecretCipher,
+    SenderRepo, TestSender,
 };
 use super::schedule::{SendWindow, parse_zone};
 use super::service::{CampaignServiceImpl, row_contact, storage};
@@ -427,10 +427,28 @@ where
         if let Some(mailbox) = batch.mailboxes.get(&key) {
             return Ok(mailbox.clone());
         }
-        let Some(owner) = usage.owner.clone() else {
+        let owner = usage.owner.clone();
+        let mailbox = self.resolve_mailbox(key, owner).await?;
+        if mailbox.is_none() {
+            // Unusable for the rest of the pass.
+            batch.usage[index].owner = None;
+        }
+        batch.mailboxes.insert(key, mailbox.clone());
+        Ok(mailbox)
+    }
+
+    /// The deliverable mailbox behind a sender slot, or `None` when its inbox
+    /// is disconnected or its identity is gone.
+    async fn resolve_mailbox(
+        &self,
+        key: SenderMailbox,
+        owner: Option<String>,
+    ) -> Result<Option<Mailbox>, CampaignError> {
+        let Some(owner) = owner else {
             return Ok(None);
         };
-        let mailbox = match key {
+
+        Ok(match key {
             SenderMailbox::Link { link_id } => MacroUserIdStr::try_from(owner)
                 .ok()
                 .map(|owner| Mailbox::Inbox { link_id, owner }),
@@ -439,13 +457,135 @@ where
                 .credentials(&owner, identity_id)
                 .await?
                 .map(Mailbox::Identity),
-        };
-        if mailbox.is_none() {
-            // Unusable for the rest of the pass.
-            batch.usage[index].owner = None;
+        })
+    }
+
+    /// Send a reviewed reply draft from the mailbox the recipient's thread
+    /// went out from, in that thread. The draft is marked sent before
+    /// delivery, so a repeated request sends nothing; a delivery that
+    /// definitely failed returns it to ready, while an uncertain one stays
+    /// sent because it may have arrived.
+    #[tracing::instrument(skip_all, fields(campaign_id = %campaign.id, draft_id = %draft_id), err)]
+    pub async fn send_reply(&self, campaign: &Campaign, draft_id: Uuid) -> Result<(), CampaignError> {
+        if campaign.trashed_at.is_some() {
+            return Err(CampaignError::NotFound);
         }
-        batch.mailboxes.insert(key, mailbox.clone());
-        Ok(mailbox)
+
+        let claim = self
+            .repo()
+            .claim_reply_draft(campaign.id, draft_id)
+            .await
+            .map_err(storage)?;
+        let draft = match claim {
+            ReplyClaim::Claimed(draft) => draft,
+            ReplyClaim::NotFound => return Err(CampaignError::NotFound),
+            ReplyClaim::NotReady(ReplyDraftStatus::Pending) => {
+                return Err(CampaignError::Conflict("This draft has no text yet"));
+            }
+            ReplyClaim::NotReady(_) => {
+                return Err(CampaignError::Conflict(
+                    "This draft was already sent or dismissed",
+                ));
+            }
+        };
+
+        let outcome = self.deliver_reply(campaign, &draft).await;
+        let uncertain = matches!(
+            outcome,
+            Err(CampaignError::Delivery(DeliveryError::Uncertain(_)))
+        );
+        if outcome.is_err() && !uncertain {
+            self.repo()
+                .release_reply_draft(draft.id)
+                .await
+                .map_err(storage)?;
+        }
+        outcome
+    }
+
+    async fn deliver_reply(
+        &self,
+        campaign: &Campaign,
+        draft: &ReplyDelivery,
+    ) -> Result<(), CampaignError> {
+        let Some(key) = draft.mailbox else {
+            return Err(CampaignError::Invalid(
+                "The mailbox this thread went out from was deleted",
+            ));
+        };
+
+        // The owner of the slot that sent the thread, if it is still on the
+        // campaign.
+        let owner = self
+            .repo()
+            .sender_usage(campaign.id, Utc::now() - Duration::days(1))
+            .await
+            .map_err(storage)?
+            .into_iter()
+            .find(|usage| usage.sender.mailbox == key)
+            .and_then(|usage| usage.owner);
+        let Some(mailbox) = self.resolve_mailbox(key, owner).await? else {
+            return Err(CampaignError::Invalid(
+                "Reconnect the mailbox this thread went out from, or add it back to the campaign, to send this reply",
+            ));
+        };
+
+        let subject = if draft.subject.trim().is_empty() {
+            let thread_subject = draft
+                .inbound_subject
+                .as_deref()
+                .or(draft.sent_subject.as_deref())
+                .unwrap_or_default();
+            reply_subject(thread_subject)
+        } else {
+            draft.subject.trim().to_string()
+        };
+        let body_text = draft.body.trim().to_string();
+        if let Err(reasons) = gate::check(&draft.recipient_email, &subject, &body_text) {
+            return Err(CampaignError::Delivery(DeliveryError::Rejected(format!(
+                "This reply would be blocked before sending: {}",
+                reasons.join("; ")
+            ))));
+        }
+
+        // A connected inbox answers the recipient's own message; SMTP and
+        // SendGrid thread on the campaign email's Message-ID.
+        let (replying_to, in_reply_to, rfc_message_id) = match &mailbox {
+            Mailbox::Inbox { .. } => (Some(draft.inbound_message_id), None, None),
+            Mailbox::Identity(credentials) => (
+                None,
+                draft.rfc_message_id.clone(),
+                Some(format!(
+                    "<{}@{}>",
+                    draft.id,
+                    domain(&credentials.identity.from_email)
+                )),
+            ),
+        };
+        let email = OutboundEmail {
+            send_id: draft.id,
+            to_email: draft.recipient_email.clone(),
+            to_name: draft.recipient_name.clone(),
+            subject,
+            body_html: template::text_to_html(&body_text),
+            body_text,
+            body_macro: None,
+            rfc_message_id,
+            replying_to,
+            in_reply_to,
+            unsubscribe_url: None,
+            cc: campaign.settings.cc.clone().unwrap_or_default(),
+            campaign_id: Some(campaign.id),
+            step_id: None,
+            // A personal answer carries no open pixel or rewritten links.
+            track: false,
+        };
+        self.identities
+            .outbox
+            .deliver(&mailbox, &email)
+            .await
+            .map_err(CampaignError::Delivery)?;
+        Ok(())
     }
 
     /// The recipient's next state after `step` went out at `now`.
@@ -969,6 +1109,26 @@ where
         to: &'a str,
     ) -> BoxFuture<'a, Result<TestSendOutcome, CampaignError>> {
         Box::pin(self.test_send(campaign, request, to))
+    }
+}
+
+impl<R, D, A, C, B, IR, Ci, O> ReplySender for CampaignSender<R, D, A, C, B, IR, Ci, O>
+where
+    R: SenderRepo,
+    D: DatabaseStorageService,
+    A: EntityAccessService + AccessibleCampaigns,
+    C: ContactDirectory,
+    B: MacroEventBroker,
+    IR: IdentityRepo,
+    Ci: SecretCipher,
+    O: Outbox,
+{
+    fn send_reply<'a>(
+        &'a self,
+        campaign: &'a Campaign,
+        draft_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), CampaignError>> {
+        Box::pin(CampaignSender::send_reply(self, campaign, draft_id))
     }
 }
 

@@ -4,7 +4,8 @@
 use crate::domain::models::{
     Campaign, CampaignBlueprint, CampaignSettings, CampaignSharing, CampaignStats, CampaignStatus,
     DailyCounts, DailyRange, DueRecipient, Enrollment, FirstSend, Recipient, RecipientState,
-    RecipientUpdate, ReplyDraft, ReplyDraftOutcome, ReplyDraftRequest, ReplyDraftStatus,
+    RecipientUpdate, ReplyClaim, ReplyDelivery, ReplyDraft, ReplyDraftOutcome, ReplyDraftRequest,
+    ReplyDraftStatus,
     ReplyDraftText, ReplyDraftUpdate, Reservation, Reserved, SendRecord, SendStatus, Sender,
     SenderMailbox, SenderUsage, SendersOutcome, Step, StepCondition, StepInput, StepStats,
     StepsOutcome,
@@ -1505,6 +1506,81 @@ where
         .await?
         .rows_affected()
             == 1)
+    }
+
+    async fn claim_reply_draft(&self, id: Uuid, draft_id: Uuid) -> Result<ReplyClaim, Self::Error> {
+        // Marking the draft sent and reading what delivery needs is one
+        // statement, so two clicks cannot both claim it.
+        let claimed = sqlx::query!(
+            r#"WITH claimed AS (
+                   UPDATE campaign_reply_drafts SET status = 'sent', updated_at = now()
+                   WHERE id = $2 AND campaign_id = $1 AND status = 'ready'
+                     AND btrim(draft_body) <> ''
+                   RETURNING id, campaign_id, row_id, send_id, recipient_email, draft_subject,
+                             draft_body, inbound_message_id, inbound_subject
+               )
+               SELECT c.id AS "id!", c.recipient_email AS "recipient_email!",
+                      c.draft_subject AS "draft_subject!", c.draft_body AS "draft_body!",
+                      c.inbound_message_id AS "inbound_message_id!",
+                      c.inbound_subject AS "inbound_subject?", r.name AS "recipient_name?",
+                      s.link_id AS "link_id?", s.identity_id AS "identity_id?",
+                      s.rfc_message_id AS "rfc_message_id?", s.subject AS "sent_subject?"
+               FROM claimed c
+               LEFT JOIN campaign_sends s ON s.id = c.send_id
+               LEFT JOIN campaign_recipients r
+                   ON r.campaign_id = c.campaign_id AND r.row_id = c.row_id"#,
+            id,
+            draft_id,
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        if let Some(row) = claimed {
+            let mailbox = match (row.link_id, row.identity_id) {
+                (Some(link_id), _) => Some(SenderMailbox::Link { link_id }),
+                (None, Some(identity_id)) => Some(SenderMailbox::Identity { identity_id }),
+                (None, None) => None,
+            };
+
+            return Ok(ReplyClaim::Claimed(Box::new(ReplyDelivery {
+                id: row.id,
+                recipient_email: row.recipient_email,
+                recipient_name: row.recipient_name,
+                subject: row.draft_subject,
+                body: row.draft_body,
+                inbound_message_id: row.inbound_message_id,
+                inbound_subject: row.inbound_subject,
+                mailbox,
+                rfc_message_id: row.rfc_message_id,
+                sent_subject: row.sent_subject,
+            })));
+        }
+
+        let status = sqlx::query_scalar!(
+            "SELECT status FROM campaign_reply_drafts WHERE id = $2 AND campaign_id = $1",
+            id,
+            draft_id,
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(match status {
+            None => ReplyClaim::NotFound,
+            Some(status) => ReplyClaim::NotReady(
+                ReplyDraftStatus::parse(&status).ok_or_else(|| decode("Invalid draft status"))?,
+            ),
+        })
+    }
+
+    async fn release_reply_draft(&self, draft_id: Uuid) -> Result<(), Self::Error> {
+        sqlx::query!(
+            "UPDATE campaign_reply_drafts SET status = 'ready', updated_at = now()
+             WHERE id = $1 AND status = 'sent'",
+            draft_id,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     async fn defer_reply_draft(&self, id: Uuid) -> Result<(), Self::Error> {

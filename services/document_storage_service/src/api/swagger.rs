@@ -775,6 +775,7 @@ use email_policy::EmailPolicySchemas;
         campaign::inbound::axum_router::stats,
         campaign::inbound::axum_router::reply_drafts,
         campaign::inbound::axum_router::update_reply_draft,
+        campaign::inbound::axum_router::send_reply_draft,
         campaign::inbound::axum_router::daily_stats,
         campaign::inbound::axum_router::all_daily_stats,
         campaign::inbound::identity_router::list,

@@ -2085,6 +2085,8 @@ async fn run_server() -> anyhow::Result<()> {
     );
     let campaign_test_sender: Arc<dyn campaign::domain::ports::TestSender> =
         campaign_sender.clone();
+    let campaign_reply_sender: Arc<dyn campaign::domain::ports::ReplySender> =
+        campaign_sender.clone();
     if config.campaign_sender_enabled {
         if campaign_links.is_none() {
             tracing::warn!("campaign email will carry no unsubscribe link or open pixel");
@@ -3119,6 +3121,7 @@ async fn run_server() -> anyhow::Result<()> {
             access: entity_access_service.clone(),
             authorization: authorization_state.clone(),
             test_sender: Some(campaign_test_sender),
+            reply_sender: Some(campaign_reply_sender),
         },
         campaign_identity_state: campaign::inbound::identity_router::IdentityRouterState {
             service: campaign_identities,

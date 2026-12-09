@@ -7,7 +7,7 @@ use crate::domain::models::{
     Recipients, ReplyDraft, ReplyDraftStatus, ReplyDraftUpdate, Sender, Step, StepInput, TestSend,
     TestSendOutcome, CampaignCheck, CampaignEvents,
 };
-use crate::domain::ports::TestSender;
+use crate::domain::ports::{ReplySender, TestSender};
 use crate::domain::service::CampaignService;
 use axum::{
     Json, Router,
@@ -49,6 +49,8 @@ pub struct CampaignRouterState<P, E, A> {
     pub authorization: MacroAuthorizationState<A>,
     /// Test sends; absent where this deployment cannot send mail.
     pub test_sender: Option<Arc<dyn TestSender>>,
+    /// Reviewed reply drafts; absent where this deployment cannot send mail.
+    pub reply_sender: Option<Arc<dyn ReplySender>>,
 }
 
 impl<P, E, A> Clone for CampaignRouterState<P, E, A> {
@@ -58,6 +60,7 @@ impl<P, E, A> Clone for CampaignRouterState<P, E, A> {
             access: self.access.clone(),
             authorization: self.authorization.clone(),
             test_sender: self.test_sender.clone(),
+            reply_sender: self.reply_sender.clone(),
         }
     }
 }
@@ -125,6 +128,10 @@ where
         .route(
             "/{id}/reply-drafts/{draft_id}",
             put(update_reply_draft::<P, E, A>),
+        )
+        .route(
+            "/{id}/reply-drafts/{draft_id}/send",
+            post(send_reply_draft::<P, E, A>),
         )
         .route("/{id}/stats/daily", get(daily_stats::<P, E, A>))
         .route("/stats/daily", get(all_daily_stats::<P, E, A>))
@@ -846,6 +853,55 @@ pub async fn update_reply_draft<
             )
             .await?,
     ))
+}
+
+/// Send a ready draft from the mailbox the recipient's thread went out from,
+/// in that thread. A draft goes out once: a sent, dismissed or empty draft
+/// is refused (409).
+#[utoipa::path(post, path = "/campaigns/{id}/reply-drafts/{draft_id}/send", operation_id = "send_campaign_reply_draft",
+    params(("id" = Uuid, Path), ("draft_id" = Uuid, Path)), responses((status = 204)))]
+pub async fn send_reply_draft<
+    P: CampaignService,
+    E: EntityAccessService,
+    A: MacroAuthorizationService,
+>(
+    auth: MacroAuthorizationExtractor<A, UserOrInternal>,
+    State(state): State<CampaignRouterState<P, E, A>>,
+    Path((id, draft_id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, CampaignError> {
+    let Some(sender) = state.reply_sender.clone() else {
+        return Err(CampaignError::Unavailable(
+            "Campaign sending is not configured on this server",
+        ));
+    };
+    let user = &auth.authorization.user.macro_user_id;
+    // Sending mail from the campaign's mailboxes takes edit access.
+    state
+        .access
+        .generate_entity_access_receipt::<EditAccessLevel>(
+            user,
+            None,
+            &id.to_string(),
+            EntityType::Campaign,
+        )
+        .await?;
+    let campaign = state
+        .service
+        .get(
+            state
+                .access
+                .generate_entity_access_receipt::<ViewAccessLevel>(
+                    user,
+                    None,
+                    &id.to_string(),
+                    EntityType::Campaign,
+                )
+                .await?,
+        )
+        .await?
+        .campaign;
+    sender.send_reply(&campaign, draft_id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Sent, opened, replied and bounced per day for one campaign.

@@ -353,6 +353,42 @@ pub enum ReplyDraftOutcome {
     Closed(ReplyDraftStatus),
 }
 
+/// A ready draft claimed for sending, with the thread it answers.
+#[derive(Debug, Clone)]
+pub struct ReplyDelivery {
+    /// The draft; also the send's attempt id.
+    pub id: Uuid,
+    /// The recipient's address.
+    pub recipient_email: String,
+    /// The recipient's name, while their row exists.
+    pub recipient_name: Option<String>,
+    /// Subject as reviewed; empty answers with the thread's subject.
+    pub subject: String,
+    /// Plain-text body as reviewed.
+    pub body: String,
+    /// The recipient's reply in email, answered in a connected inbox.
+    pub inbound_message_id: Uuid,
+    /// The recipient's reply subject.
+    pub inbound_subject: Option<String>,
+    /// The mailbox the campaign email went out from; `None` once deleted.
+    pub mailbox: Option<SenderMailbox>,
+    /// That email's Message-ID, threading SMTP and SendGrid answers.
+    pub rfc_message_id: Option<String>,
+    /// That email's subject.
+    pub sent_subject: Option<String>,
+}
+
+/// What claiming a draft for sending found.
+#[derive(Debug, Clone)]
+pub enum ReplyClaim {
+    /// Marked sent; deliver it.
+    Claimed(Box<ReplyDelivery>),
+    /// No such draft in this campaign.
+    NotFound,
+    /// The draft is not ready: no text yet, or already closed.
+    NotReady(ReplyDraftStatus),
+}
+
 /// A queued reply, with what the writer needs to answer it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplyDraftRequest {

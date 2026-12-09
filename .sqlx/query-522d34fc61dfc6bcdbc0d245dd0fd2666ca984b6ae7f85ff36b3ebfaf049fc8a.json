@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE campaign_reply_drafts SET status = 'ready', updated_at = now()\n             WHERE id = $1 AND status = 'sent'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "522d34fc61dfc6bcdbc0d245dd0fd2666ca984b6ae7f85ff36b3ebfaf049fc8a"
+}

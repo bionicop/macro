@@ -915,6 +915,64 @@ async fn a_reply_queues_one_pending_draft(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MACRO_DB_MIGRATIONS")]
+async fn a_ready_draft_is_claimed_once_and_released_after_a_failure(pool: PgPool) {
+    let f = fixture(&pool).await;
+    set_auto_draft(&f, true).await;
+    replied(&pool, &f).await;
+    f.repo
+        .detect_replies(Utc::now() - Duration::days(1))
+        .await
+        .unwrap();
+    let id = f.repo.reply_drafts(f.campaign_id, None).await.unwrap()[0].id;
+
+    // Without text there is nothing to send.
+    assert!(matches!(
+        f.repo.claim_reply_draft(f.campaign_id, id).await.unwrap(),
+        ReplyClaim::NotReady(ReplyDraftStatus::Pending)
+    ));
+
+    let edit = ReplyDraftUpdate {
+        subject: None,
+        body: Some("Happy to explain.".into()),
+        status: None,
+    };
+    f.repo
+        .update_reply_draft(f.campaign_id, id, &edit)
+        .await
+        .unwrap();
+
+    let ReplyClaim::Claimed(delivery) = f.repo.claim_reply_draft(f.campaign_id, id).await.unwrap()
+    else {
+        panic!("expected a claim");
+    };
+    assert_eq!(delivery.id, id);
+    assert_eq!(delivery.body, "Happy to explain.");
+    assert_eq!(delivery.recipient_email, "ada@example.com");
+    assert_eq!(delivery.sent_subject.as_deref(), Some("Hello"));
+    assert_eq!(delivery.mailbox, Some(f.mailbox));
+
+    // A second request finds it sent, and another campaign finds nothing.
+    assert!(matches!(
+        f.repo.claim_reply_draft(f.campaign_id, id).await.unwrap(),
+        ReplyClaim::NotReady(ReplyDraftStatus::Sent)
+    ));
+    assert!(matches!(
+        f.repo
+            .claim_reply_draft(macro_uuid::generate_uuid_v7(), id)
+            .await
+            .unwrap(),
+        ReplyClaim::NotFound
+    ));
+
+    // A failed delivery hands it back for another try.
+    f.repo.release_reply_draft(id).await.unwrap();
+    assert!(matches!(
+        f.repo.claim_reply_draft(f.campaign_id, id).await.unwrap(),
+        ReplyClaim::Claimed(_)
+    ));
+}
+
+#[sqlx::test(migrator = "MACRO_DB_MIGRATIONS")]
 async fn editing_a_draft_makes_it_ready_and_dismissing_closes_it(pool: PgPool) {
     let f = fixture(&pool).await;
     set_auto_draft(&f, true).await;

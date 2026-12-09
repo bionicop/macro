@@ -140,6 +140,25 @@ pub fn render(template: &str, fields: &MergeFields, html: bool) -> Result<String
     Ok(out)
 }
 
+/// Plain text as HTML: escaped, blank lines as paragraphs, single line
+/// breaks as `<br>`.
+pub(crate) fn text_to_html(text: &str) -> String {
+    let mut html = String::with_capacity(text.len() + 32);
+    let normalized = text.replace("\r\n", "\n");
+
+    for paragraph in normalized.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
+        html.push_str("<p>");
+        for (index, line) in paragraph.lines().enumerate() {
+            if index > 0 {
+                html.push_str("<br>");
+            }
+            escape_html(line, &mut html);
+        }
+        html.push_str("</p>");
+    }
+    html
+}
+
 fn escape_html(value: &str, out: &mut String) {
     for c in value.chars() {
         match c {
@@ -156,6 +175,15 @@ fn escape_html(value: &str, out: &mut String) {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn plain_text_becomes_escaped_paragraphs() {
+        assert_eq!(
+            text_to_html("Hi Ada,\r\nthanks <for> asking.\n\n\n  Best,\nGrace  \n"),
+            "<p>Hi Ada,<br>thanks &lt;for&gt; asking.</p><p>Best,<br>Grace</p>"
+        );
+        assert_eq!(text_to_html("  \n\n "), "");
+    }
 
     fn fields() -> MergeFields {
         let mut fields = MergeFields::for_recipient("ada@example.com", Some("Ada Lovelace"));

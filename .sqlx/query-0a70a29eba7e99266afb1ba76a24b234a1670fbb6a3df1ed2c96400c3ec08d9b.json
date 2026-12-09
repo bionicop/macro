@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH claimed AS (\n                   UPDATE campaign_reply_drafts SET status = 'sent', updated_at = now()\n                   WHERE id = $2 AND campaign_id = $1 AND status = 'ready'\n                     AND btrim(draft_body) <> ''\n                   RETURNING id, campaign_id, row_id, send_id, recipient_email, draft_subject,\n                             draft_body, inbound_message_id, inbound_subject\n               )\n               SELECT c.id AS \"id!\", c.recipient_email AS \"recipient_email!\",\n                      c.draft_subject AS \"draft_subject!\", c.draft_body AS \"draft_body!\",\n                      c.inbound_message_id AS \"inbound_message_id!\",\n                      c.inbound_subject AS \"inbound_subject?\", r.name AS \"recipient_name?\",\n                      s.link_id AS \"link_id?\", s.identity_id AS \"identity_id?\",\n                      s.rfc_message_id AS \"rfc_message_id?\", s.subject AS \"sent_subject?\"\n               FROM claimed c\n               LEFT JOIN campaign_sends s ON s.id = c.send_id\n               LEFT JOIN campaign_recipients r\n                   ON r.campaign_id = c.campaign_id AND r.row_id = c.row_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "recipient_email!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "draft_subject!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "draft_body!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "inbound_message_id!",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 5,
+        "name": "inbound_subject?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "recipient_name?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "link_id?",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 8,
+        "name": "identity_id?",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 9,
+        "name": "rfc_message_id?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "sent_subject?",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "0a70a29eba7e99266afb1ba76a24b234a1670fbb6a3df1ed2c96400c3ec08d9b"
+}

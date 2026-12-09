@@ -4,7 +4,7 @@ use super::models::{
     Campaign, CampaignBlueprint, CampaignError, CampaignSettings, CampaignSharing, CampaignStats,
     CampaignStatus, ContactAddress, DailyCounts, DailyRange, Delivered, DeliveryError,
     DueRecipient, EncryptedSecret, Enrollment, IdentityCredentials, Mailbox, OutboundEmail,
-    Recipient, RecipientUpdate, ReplyDraft, ReplyDraftOutcome, ReplyDraftRequest, ReplyDraftStatus,
+    Recipient, RecipientUpdate, ReplyClaim, ReplyDraft, ReplyDraftOutcome, ReplyDraftRequest, ReplyDraftStatus,
     ReplyDraftText, ReplyDraftUpdate, Reservation, Reserved, Secret, SendRecord, Sender,
     SenderUsage, SendersOutcome, Step, StepInput, StepsOutcome, StoredIdentity,
 };
@@ -217,6 +217,18 @@ pub trait SenderRepo: CampaignRepo {
         &self,
         limit: u32,
     ) -> impl Future<Output = Result<Vec<ReplyDraftRequest>, Self::Error>> + Send;
+    /// Claim a ready draft of the campaign for sending. It is marked sent
+    /// before any mail goes out, so a repeated request finds it closed.
+    fn claim_reply_draft(
+        &self,
+        id: Uuid,
+        draft_id: Uuid,
+    ) -> impl Future<Output = Result<ReplyClaim, Self::Error>> + Send;
+    /// Return a claimed draft to ready after its delivery definitely failed.
+    fn release_reply_draft(
+        &self,
+        draft_id: Uuid,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
     /// Note that a pending draft could not be written, so it is asked again
     /// only later.
     fn defer_reply_draft(&self, id: Uuid) -> impl Future<Output = Result<(), Self::Error>> + Send;
@@ -372,6 +384,18 @@ pub trait TestSender: Send + Sync + 'static {
         request: &'a crate::domain::models::TestSend,
         to: &'a str,
     ) -> BoxFuture<'a, Result<crate::domain::models::TestSendOutcome, CampaignError>>;
+}
+
+/// Sends a reply draft a person reviewed. Implemented by the sender, which
+/// holds the campaign's mailboxes.
+pub trait ReplySender: Send + Sync + 'static {
+    /// Send the ready draft from the mailbox the recipient's thread went out
+    /// from, in that thread.
+    fn send_reply<'a>(
+        &'a self,
+        campaign: &'a crate::domain::models::Campaign,
+        draft_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), CampaignError>>;
 }
 
 /// Writes draft replies, for example with a language model. Its output is
